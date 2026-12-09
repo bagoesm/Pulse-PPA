@@ -5,7 +5,7 @@ import {
   Search, Filter, Plus, FileText, CheckCircle2, XCircle, 
   AlertCircle, Copy, Check, ExternalLink, SlidersHorizontal, 
   ChevronRight, RefreshCw, BarChart2, Briefcase, Activity, X,
-  FileSpreadsheet, Upload, Download
+  FileSpreadsheet, Upload, Download, Trash2, Loader2
 } from 'lucide-react';
 import { ZoomMeeting, ZoomAccount, ZoomEditor, ZoomRequest } from '../../types';
 import { zoomService } from '../services/ZoomService';
@@ -240,6 +240,8 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isSyncingZoom, setIsSyncingZoom] = useState(false);
+  const [deletingMeeting, setDeletingMeeting] = useState<ZoomMeeting | null>(null);
+  const [isDeletingMeeting, setIsDeletingMeeting] = useState(false);
   const [exportStartDate, setExportStartDate] = useState('');
   const [exportEndDate, setExportEndDate] = useState('');
 
@@ -411,29 +413,43 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
     setEditingMeeting(null);
   };
 
-  const handleDeleteMeeting = async (id: string) => {
-    const targetMeeting = meetings.find(m => m.id === id);
-    const hasZoomId = Boolean(targetMeeting?.meetingId?.trim());
-    const confirmMsg = hasZoomId
-      ? 'Apakah Anda yakin ingin menghapus jadwal ini? Meeting di Zoom juga akan ikut dihapus.'
-      : 'Apakah Anda yakin ingin menghapus jadwal pelayanan Zoom ini?';
-    if (!window.confirm(confirmMsg)) return;
+  const handleDeleteMeeting = (id: string) => {
+    const targetMeeting = meetings.find(m => m.id === id) || (selectedMeetingDetail?.id === id ? selectedMeetingDetail : null);
+    if (!targetMeeting) return;
+    setDeletingMeeting(targetMeeting);
+  };
 
+  const confirmDeleteMeeting = async () => {
+    if (!deletingMeeting) return;
+    const hasZoomId = Boolean(deletingMeeting.meetingId?.trim());
+    setIsDeletingMeeting(true);
     try {
-      setLoading(true);
-      if (hasZoomId && targetMeeting?.meetingId) {
+      if (hasZoomId && deletingMeeting.meetingId) {
         await zoomService.deleteDirectZoomMeeting({
-          meetingId: targetMeeting.meetingId,
-          zoomAccountId: targetMeeting.zoomAccountId,
+          meetingId: deletingMeeting.meetingId,
+          zoomAccountId: deletingMeeting.zoomAccountId,
         });
       }
-      await zoomService.deleteMeeting(id);
+      await zoomService.deleteMeeting(deletingMeeting.id);
+      setDeletingMeeting(null);
       setSelectedMeetingDetail(null);
-      fetchData();
+      await fetchData();
+      showNotification?.(
+        'Jadwal Dihapus',
+        hasZoomId
+          ? 'Jadwal rapat dan meeting di Zoom berhasil dihapus.'
+          : 'Jadwal pelayanan Zoom berhasil dihapus.',
+        'success'
+      );
     } catch (err: any) {
       console.error('Error deleting meeting:', err);
-      setError(err?.message || 'Gagal menghapus jadwal rapat.');
-      setLoading(false);
+      showNotification?.(
+        'Gagal Menghapus Jadwal',
+        err?.message || 'Gagal menghapus jadwal rapat.',
+        'error'
+      );
+    } finally {
+      setIsDeletingMeeting(false);
     }
   };
 
@@ -2196,6 +2212,75 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
               </div>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deletingMeeting && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-100 overflow-hidden animate-fadeIn">
+            <div className="p-6 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                <Trash2 size={26} />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900">Hapus Jadwal Zoom?</h3>
+              <p className="text-sm text-slate-500 mt-1">
+                Tindakan ini tidak dapat dibatalkan.
+              </p>
+
+              <div className="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-left text-xs space-y-1.5">
+                <div className="font-bold text-slate-900 text-sm line-clamp-2">{deletingMeeting.kegiatan}</div>
+                <div className="flex items-center gap-2 text-slate-600">
+                  <Calendar size={13} className="text-slate-400 shrink-0" />
+                  <span>{deletingMeeting.tanggal} &bull; {deletingMeeting.waktuMulai} - {deletingMeeting.waktuSelesai} WIB</span>
+                </div>
+                {deletingMeeting.unitKerja && (
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <Briefcase size={13} className="text-slate-400 shrink-0" />
+                    <span>{deletingMeeting.unitKerja}</span>
+                  </div>
+                )}
+              </div>
+
+              {deletingMeeting.meetingId && (
+                <div className="mt-3 flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs text-left">
+                  <AlertCircle size={16} className="shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Meeting di Zoom (ID: <strong className="font-mono">{deletingMeeting.meetingId}</strong>) juga akan <strong>ikut dihapus otomatis</strong> dari akun Zoom.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isDeletingMeeting}
+                onClick={() => setDeletingMeeting(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-sm font-semibold transition-colors disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingMeeting}
+                onClick={confirmDeleteMeeting}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-60"
+              >
+                {isDeletingMeeting ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    Menghapus...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={15} />
+                    Ya, Hapus Jadwal
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
