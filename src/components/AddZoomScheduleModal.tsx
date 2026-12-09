@@ -182,6 +182,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       if (details.topic) setKegiatan(details.topic);
       if (details.joinUrl) setZoomLink(details.joinUrl);
       if (details.passcode) setPasscode(details.passcode);
+      if (details.resolvedZoomAccountId) setZoomAccountId(details.resolvedZoomAccountId);
       setWaitingRoom(details.waitingRoom);
       setJoinBeforeHost(details.joinBeforeHost);
     } catch (err: any) {
@@ -365,6 +366,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
     setError(null);
 
     try {
+      let finalZoomAccountId = zoomAccountId || null;
       let finalZoomLink = zoomLink.trim();
       let finalMeetingId = meetingId.trim();
       let finalPasscode = passcode.trim();
@@ -381,6 +383,9 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
           waitingRoom,
           joinBeforeHost,
         });
+        if (!finalZoomAccountId && created.resolvedZoomAccountId) {
+          finalZoomAccountId = created.resolvedZoomAccountId;
+        }
         finalZoomLink = created.joinUrl;
         finalMeetingId = created.meetingId;
         finalPasscode = created.passcode;
@@ -412,7 +417,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       }
 
       const meetingData: Omit<ZoomMeeting, 'id' | 'createdAt' | 'updatedAt'> = {
-        zoomAccountId: zoomAccountId || null,
+        zoomAccountId: finalZoomAccountId,
         tanggal,
         waktuMulai,
         waktuSelesai,

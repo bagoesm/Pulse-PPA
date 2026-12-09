@@ -416,6 +416,7 @@ async function createZoomMeetingViaApi(params: {
     meetingId: String(meetingData.id),
     passcode: meetingData.password || "",
     hostKey,
+    hostEmail: (meetingData.host_email || targetUser || "").toLowerCase().trim(),
   };
 }
 
@@ -529,6 +530,7 @@ async function getZoomMeetingDetailsViaApi(
     passcode: m.password || "",
     waitingRoom: Boolean(m.settings?.waiting_room),
     joinBeforeHost: Boolean(m.settings?.join_before_host),
+    hostEmail: (m.host_email || "").toLowerCase().trim(),
     startTime: m.start_time,
     duration: m.duration,
   };
@@ -1429,11 +1431,25 @@ serve(async (req) => {
         use1000Account: use1000,
       });
 
+      let resolvedZoomAccountId: string | null = zoomAccount?.id || null;
+      if (!resolvedZoomAccountId && created.hostEmail) {
+        const { data: allAccs } = await supabaseAdmin
+          .from("zoom_accounts")
+          .select("id, email")
+          .eq("is_active", true);
+        const found = (allAccs || []).find(
+          (a: { email?: string }) => (a.email || "").toLowerCase().trim() === created.hostEmail
+        );
+        if (found) resolvedZoomAccountId = found.id;
+      }
+
       return jsonResponse({
         joinUrl: created.joinUrl,
         meetingId: created.meetingId,
         passcode: created.passcode,
         hostKey: created.hostKey || zoomAccount?.host_key || "",
+        hostEmail: created.hostEmail || "",
+        resolvedZoomAccountId,
       });
     }
 
@@ -1507,7 +1523,23 @@ serve(async (req) => {
         Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
 
       const details = await getZoomMeetingDetailsViaApi(meetingId, use1000);
-      return jsonResponse(details);
+
+      let resolvedZoomAccountId: string | null = null;
+      if (details.hostEmail) {
+        const { data: allAccs } = await supabaseAdmin
+          .from("zoom_accounts")
+          .select("id, email")
+          .eq("is_active", true);
+        const found = (allAccs || []).find(
+          (a: { email?: string }) => (a.email || "").toLowerCase().trim() === details.hostEmail
+        );
+        if (found) resolvedZoomAccountId = found.id;
+      }
+
+      return jsonResponse({
+        ...details,
+        resolvedZoomAccountId,
+      });
     }
 
     return jsonResponse({ error: `Unknown action: ${action}` }, 400);

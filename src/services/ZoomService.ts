@@ -666,7 +666,14 @@ export class ZoomService {
     passcode?: string;
     waitingRoom: boolean;
     joinBeforeHost: boolean;
-  }): Promise<{ joinUrl: string; meetingId: string; passcode: string; hostKey: string }> {
+  }): Promise<{
+    joinUrl: string;
+    meetingId: string;
+    passcode: string;
+    hostKey: string;
+    hostEmail?: string;
+    resolvedZoomAccountId?: string | null;
+  }> {
     return await this.invokeYantiZoom('createDirectZoomMeeting', payload, 'Gagal membuat meeting di Zoom.');
   }
 
@@ -693,6 +700,8 @@ export class ZoomService {
     passcode: string;
     waitingRoom: boolean;
     joinBeforeHost: boolean;
+    hostEmail?: string;
+    resolvedZoomAccountId?: string | null;
   }> {
     return await this.invokeYantiZoom('getZoomMeetingSettings', payload, 'Gagal menarik setting dari Zoom.');
   }
