@@ -659,6 +659,7 @@ export class ZoomService {
 
   async createDirectZoomMeeting(payload: {
     zoomAccountId?: string;
+    kapasitas?: 300 | 500 | 1000;
     kegiatan: string;
     tanggal: string;
     waktuMulai: string;

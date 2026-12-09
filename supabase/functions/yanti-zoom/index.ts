@@ -1390,6 +1390,7 @@ serve(async (req) => {
     if (action === "createDirectZoomMeeting") {
       const {
         zoomAccountId,
+        kapasitas,
         kegiatan,
         tanggal,
         waktuMulai,
@@ -1413,14 +1414,20 @@ serve(async (req) => {
         zoomAccount = accData;
       }
 
+      const targetCap = zoomAccount?.kapasitas ?? (Number(kapasitas) || 300);
       const use1000 =
-        (zoomAccount?.kapasitas ?? 300) >= 1000 &&
+        targetCap >= 1000 &&
         Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
         Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
         Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
 
+      let targetZoomEmail = zoomAccount?.email;
+      if (!targetZoomEmail && !use1000 && targetCap >= 500 && targetCap < 1000) {
+        targetZoomEmail = "birodatin.kpppa@gmail.com";
+      }
+
       const created = await createZoomMeetingViaApi({
-        zoomUserEmail: zoomAccount?.email,
+        zoomUserEmail: targetZoomEmail,
         topic: kegiatan.trim(),
         tanggal,
         waktuMulai,

@@ -1,6 +1,6 @@
 // src/components/AddZoomScheduleModal.tsx
 import React, { useState, useEffect } from 'react';
-import { X, Sparkles, Plus, Check, MapPin, Briefcase, FileText, Video, Calendar, Clock, User as UserIcon, RefreshCw, Shield, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { X, Sparkles, Plus, Check, MapPin, Briefcase, FileText, Video, Calendar, Clock, User as UserIcon, RefreshCw, Shield, AlertCircle, CheckCircle2, Users } from 'lucide-react';
 import { ZoomMeeting, ZoomAccount, ZoomRoom, ZoomMeetingType, User } from '../../types';
 import { zoomService } from '../services/ZoomService';
 import { aiExtractorService } from '../services/aiExtractorService';
@@ -55,6 +55,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   // Zoom API Sync & Validation States
+  const [kapasitas, setKapasitas] = useState<300 | 500 | 1000>(300);
   const [syncWithZoomApi, setSyncWithZoomApi] = useState(true);
   const [waitingRoom, setWaitingRoom] = useState(false);
   const [joinBeforeHost, setJoinBeforeHost] = useState(true);
@@ -119,7 +120,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       return;
     }
     const selectedAcc = zoomAccounts.find(a => a.id === zoomAccountId);
-    const cap = selectedAcc?.kapasitas ?? 300;
+    const cap = selectedAcc ? (selectedAcc.kapasitas >= 1000 ? 1000 : selectedAcc.kapasitas >= 500 ? 500 : 300) : kapasitas;
     let active = true;
     const timer = setTimeout(async () => {
       setIsCheckingAvail(true);
@@ -141,7 +142,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       active = false;
       clearTimeout(timer);
     };
-  }, [isOpen, initialData, tanggal, waktuMulai, waktuSelesai, zoomAccountId, zoomAccounts]);
+  }, [isOpen, initialData, tanggal, waktuMulai, waktuSelesai, zoomAccountId, zoomAccounts, kapasitas]);
 
   const resetForm = () => {
     setKegiatan('');
@@ -160,6 +161,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
     setPasscode('');
     setUndanganText('');
     setStatus('Scheduled');
+    setKapasitas(300);
     setSyncWithZoomApi(true);
     setWaitingRoom(false);
     setJoinBeforeHost(true);
@@ -375,6 +377,7 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       if (!initialData && syncWithZoomApi && !finalZoomLink) {
         const created = await zoomService.createDirectZoomMeeting({
           zoomAccountId: zoomAccountId || undefined,
+          kapasitas,
           kegiatan: kegiatan.trim(),
           tanggal,
           waktuMulai,
@@ -580,6 +583,67 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* Kebutuhan Kapasitas Peserta (mirip YANTI) */}
+            {!initialData && (
+              <div className="space-y-2">
+                <label className="block text-base font-semibold text-slate-700">
+                  Kebutuhan Kapasitas Peserta <span className="text-red-500">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {([300, 500, 1000] as const).map((cap) => {
+                    const selected = kapasitas === cap;
+                    const rem = availResult
+                      ? cap === 300
+                        ? availResult.remaining300
+                        : cap === 500
+                          ? availResult.remaining500
+                          : availResult.remaining1000
+                      : null;
+                    const lim = availResult
+                      ? cap === 300
+                        ? availResult.limit300
+                        : cap === 500
+                          ? availResult.limit500
+                          : availResult.limit1000
+                      : cap === 300
+                        ? 8
+                        : 1;
+                    return (
+                      <button
+                        key={cap}
+                        type="button"
+                        onClick={() => {
+                          setKapasitas(cap);
+                          if (zoomAccountId) {
+                            const acc = zoomAccounts.find(a => a.id === zoomAccountId);
+                            if (acc) {
+                              const accCap = acc.kapasitas >= 1000 ? 1000 : acc.kapasitas >= 500 ? 500 : 300;
+                              if (accCap !== cap) setZoomAccountId('');
+                            }
+                          }
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1 p-3 rounded-xl border-2 text-sm font-semibold transition-all ${
+                          selected
+                            ? 'border-gov-600 bg-gov-50 text-gov-800 shadow-sm'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <Users size={16} className={selected ? 'text-gov-600' : 'text-slate-400'} />
+                          <span>{cap} Peserta</span>
+                        </div>
+                        {rem !== null && (
+                          <span className={`text-[11px] font-medium ${rem > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            {rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Live Schedule Availability Validation (New Schedule) */}
             {!initialData && waktuSelesai > waktuMulai && (
