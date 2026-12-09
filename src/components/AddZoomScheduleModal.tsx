@@ -1008,13 +1008,14 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
 
                 <div className="space-y-1.5">
                   <label className="block text-base font-semibold text-slate-700">
-                    Passcode / Sandi Rapat
+                    Passcode / Sandi Rapat <span className="text-xs font-normal text-slate-400">(Maks 10 karakter)</span>
                   </label>
                   <input
                     type="text"
+                    maxLength={10}
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}
-                    placeholder="123456"
+                    placeholder="Kosongkan untuk otomatis, atau ketik sendiri"
                     className="w-full text-base bg-white text-slate-800 placeholder-slate-400 px-4 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-gov-500 focus:border-gov-500"
                   />
                 </div>
