@@ -142,6 +142,7 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [accountFilter, setAccountFilter] = useState<string>('All');
+  const [jenisRapatFilter, setJenisRapatFilter] = useState<string>('All');
   const [startDateFilter, setStartDateFilter] = useState<string>('');
   const [endDateFilter, setEndDateFilter] = useState<string>('');
   const [dateRangePreset, setDateRangePreset] = useState<'All' | 'Today' | 'Week' | 'Month' | 'Custom'>('All');
@@ -151,7 +152,7 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, accountFilter, startDateFilter, endDateFilter]);
+  }, [searchTerm, statusFilter, accountFilter, jenisRapatFilter, startDateFilter, endDateFilter]);
 
   // Sync date pickers with selected preset
   useEffect(() => {
@@ -398,10 +399,12 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
     
     const matchesAccount = accountFilter === 'All' || m.zoomAccountId === accountFilter;
     
+    const matchesJenisRapat = jenisRapatFilter === 'All' || m.jenisRapat === jenisRapatFilter;
+
     const matchesDate = (!startDateFilter || m.tanggal >= startDateFilter) &&
       (!endDateFilter || m.tanggal <= endDateFilter);
 
-    return matchesSearch && matchesStatus && matchesAccount && matchesDate;
+    return matchesSearch && matchesStatus && matchesAccount && matchesJenisRapat && matchesDate;
   });
 
   // Sort meetings: newest date & time at the top
@@ -1630,6 +1633,25 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
                   onChange={setAccountFilter}
                   placeholder="Cari akun..."
                   emptyOption="Semua Akun Zoom"
+                />
+              </div>
+
+              {/* Jenis Rapat Filter */}
+              <div className="space-y-1">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Jenis Rapat</span>
+                <SearchableSelect
+                  options={[
+                    { value: 'All', label: 'Semua Jenis Rapat' },
+                    ...Array.from(new Set([
+                      'Peminjaman Zoom',
+                      'Pendampingan Zoom',
+                      ...meetings.map(m => m.jenisRapat).filter(Boolean)
+                    ])).map(jenis => ({ value: jenis, label: jenis }))
+                  ]}
+                  value={jenisRapatFilter}
+                  onChange={setJenisRapatFilter}
+                  placeholder="Cari jenis rapat..."
+                  emptyOption="Semua Jenis Rapat"
                 />
               </div>
 

@@ -546,6 +546,7 @@ export class ZoomService {
     waitingRoom?: boolean;
     joinBeforeHost?: boolean;
     customPasscode?: string;
+    jenisRapat?: string;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
     const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
       body: {
@@ -594,6 +595,7 @@ export class ZoomService {
     zoomLink?: string;
     meetingId?: string;
     catatanEditor?: string;
+    jenisRapat?: string;
     syncZoomApi?: boolean;
     resendEmail?: boolean;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
@@ -637,6 +639,7 @@ export class ZoomService {
       hostKey: row.host_key || undefined,
       waitingRoom: row.waiting_room ?? false,
       joinBeforeHost: row.join_before_host ?? true,
+      jenisRapat: row.jenis_rapat || 'Peminjaman Zoom',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       zoomAccount: row.zoom_accounts ? this.mapAccountFromDB(row.zoom_accounts) : undefined,

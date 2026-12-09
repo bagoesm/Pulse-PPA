@@ -1034,6 +1034,7 @@ export interface ZoomRequest {
   hostKey?: string;
   waitingRoom?: boolean;
   joinBeforeHost?: boolean;
+  jenisRapat?: string;
   createdAt: string;
   updatedAt: string;
   zoomAccount?: ZoomAccount;

@@ -1,5 +1,5 @@
 // src/components/ZoomRequestsTab.tsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   CheckCircle2, XCircle, Clock, Users, Mail, Phone, Building2,
   Calendar, Video, Copy, Check, ExternalLink, Search,
@@ -39,8 +39,29 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
   const [customPasscode, setCustomPasscode] = useState('');
   const [approveWaitingRoom, setApproveWaitingRoom] = useState(false);
   const [approveJoinBeforeHost, setApproveJoinBeforeHost] = useState(true);
+  const [approveJenisRapat, setApproveJenisRapat] = useState('Peminjaman Zoom');
   const [approveNotes, setApproveNotes] = useState('');
   const [isSubmittingApprove, setIsSubmittingApprove] = useState(false);
+
+  const [meetingTypeOptions, setMeetingTypeOptions] = useState<string[]>([
+    'Peminjaman Zoom',
+    'Pendampingan Zoom',
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    zoomService.getMeetingTypes?.().then((types) => {
+      if (active && Array.isArray(types) && types.length > 0) {
+        const names = Array.from(new Set([
+          'Peminjaman Zoom',
+          'Pendampingan Zoom',
+          ...types.map(t => t.name),
+        ]));
+        setMeetingTypeOptions(names);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Edit Approved modal state
   const [editingReq, setEditingReq] = useState<ZoomRequest | null>(null);
@@ -54,6 +75,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
   const [editHostKey, setEditHostKey] = useState('');
   const [editZoomLink, setEditZoomLink] = useState('');
   const [editMeetingId, setEditMeetingId] = useState('');
+  const [editJenisRapat, setEditJenisRapat] = useState('Peminjaman Zoom');
   const [editNotes, setEditNotes] = useState('');
   const [syncZoomApi, setSyncZoomApi] = useState(true);
   const [resendEmail, setResendEmail] = useState(true);
@@ -138,6 +160,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
     setCustomPasscode('');
     setApproveWaitingRoom(false);
     setApproveJoinBeforeHost(true);
+    setApproveJenisRapat(req.jenisRapat || 'Peminjaman Zoom');
     setApproveNotes('');
   };
 
@@ -154,6 +177,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
     setEditHostKey(req.hostKey || '');
     setEditZoomLink(req.zoomLink || '');
     setEditMeetingId(req.meetingId || '');
+    setEditJenisRapat(req.jenisRapat || 'Peminjaman Zoom');
     setEditNotes(req.catatanEditor || '');
     setSyncZoomApi(Boolean(req.meetingId));
     setResendEmail(true);
@@ -198,6 +222,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
         waitingRoom: approveWaitingRoom,
         joinBeforeHost: approveJoinBeforeHost,
         customPasscode: customPasscode.trim(),
+        jenisRapat: approveJenisRapat,
       });
 
       showNotification?.(
@@ -241,6 +266,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
         zoomLink: editZoomLink.trim(),
         meetingId: editMeetingId.trim(),
         catatanEditor: editNotes.trim(),
+        jenisRapat: editJenisRapat,
         syncZoomApi,
         resendEmail,
       });
@@ -486,6 +512,14 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
                       <Users size={12} />
                       {req.kapasitas} Peserta
                     </span>
+
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                      req.jenisRapat === 'Pendampingan Zoom'
+                        ? 'bg-purple-50 text-purple-700 border-purple-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}>
+                      {req.jenisRapat || 'Peminjaman Zoom'}
+                    </span>
                   </div>
 
                   <h3 className="text-base font-bold text-slate-900">{req.judul}</h3>
@@ -640,23 +674,38 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Akun Zoom (Kebutuhan: {approvingReq.kapasitas} Peserta)
-                </label>
-                <select
-                  value={selectedAccountId}
-                  onChange={(e) => handleAccountChange(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                >
-                  <option value="">-- Gunakan Akun Default Zoom API --</option>
-                  {accounts.filter(a => a.isActive).map(acc => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.kapasitas} peserta){acc.email ? ` - ${acc.email}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Akun Zoom (Kebutuhan: {approvingReq.kapasitas} Peserta)
+                    </label>
+                    <select
+                      value={selectedAccountId}
+                      onChange={(e) => handleAccountChange(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    >
+                      <option value="">-- Gunakan Akun Default Zoom API --</option>
+                      {accounts.filter(a => a.isActive).map(acc => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({acc.kapasitas} peserta){acc.email ? ` - ${acc.email}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Jenis Rapat (untuk Jadwal &amp; Kalender)
+                    </label>
+                    <select
+                      value={approveJenisRapat}
+                      onChange={(e) => setApproveJenisRapat(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    >
+                      {meetingTypeOptions.map(type => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </div>
 
               <label className="flex items-center gap-2.5 p-3 rounded-xl bg-blue-50 border border-blue-200 cursor-pointer">
                 <input
@@ -936,6 +985,19 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Jenis Rapat (untuk Jadwal &amp; Kalender)</label>
+                <select
+                  value={editJenisRapat}
+                  onChange={(e) => setEditJenisRapat(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                >
+                  {meetingTypeOptions.map(type => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
+                </select>
               </div>
 
               <div>

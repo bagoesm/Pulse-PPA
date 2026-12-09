@@ -18,6 +18,7 @@ export const YantiPortalPage: React.FC = () => {
   const [unitKerjaType, setUnitKerjaType] = useState<'Internal' | 'Eksternal'>('Internal');
   const [unitKerja, setUnitKerja] = useState('');
   const [kapasitas, setKapasitas] = useState<300 | 1000>(300);
+  const [jenisRapat, setJenisRapat] = useState<'Peminjaman Zoom' | 'Pendampingan Zoom'>('Peminjaman Zoom');
   const [catatanPemohon, setCatatanPemohon] = useState('');
 
   const [unitInternalList, setUnitInternalList] = useState<string[]>([]);
@@ -26,6 +27,17 @@ export const YantiPortalPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedData, setSubmittedData] = useState<any | null>(null);
+
+  const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
+  const [availability, setAvailability] = useState<{
+    remaining300: number;
+    remaining1000: number;
+    limit300: number;
+    limit1000: number;
+    isAvailable: boolean;
+    conflicts300: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+    conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -49,6 +61,37 @@ export const YantiPortalPage: React.FC = () => {
     loadUnits();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!tanggal || !waktuMulai || !waktuSelesai || waktuSelesai <= waktuMulai) {
+      setAvailability(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      setIsCheckingAvailability(true);
+      try {
+        const { data, error: fnError } = await supabase.functions.invoke('yanti-zoom', {
+          body: {
+            action: 'checkAvailability',
+            payload: { tanggal, waktuMulai, waktuSelesai, kapasitas },
+          },
+        });
+        if (!fnError && data && !data.error && active) {
+          setAvailability(data);
+        }
+      } catch (err) {
+        console.error('Gagal cek ketersediaan jadwal:', err);
+      } finally {
+        if (active) setIsCheckingAvailability(false);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [tanggal, waktuMulai, waktuSelesai, kapasitas]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +122,7 @@ export const YantiPortalPage: React.FC = () => {
             noHp: noHp.trim(),
             unitKerja: unitKerja.trim(),
             kapasitas,
+            jenisRapat,
             catatanPemohon: catatanPemohon.trim(),
           },
         },
@@ -168,6 +212,10 @@ export const YantiPortalPage: React.FC = () => {
               <div className="flex justify-between gap-4">
                 <span className="text-slate-500">Satker / Unit</span>
                 <span className="font-medium text-slate-800 text-right">{unitKerja}</span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500">Jenis Layanan</span>
+                <span className="font-medium text-slate-800 text-right">{jenisRapat}</span>
               </div>
               <div className="flex justify-between gap-4">
                 <span className="text-slate-500">Kebutuhan Peserta</span>
@@ -383,6 +431,46 @@ export const YantiPortalPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Jenis Layanan Zoom */}
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">
+                Jenis Layanan Zoom <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  {
+                    value: 'Peminjaman Zoom' as const,
+                    title: 'Peminjaman Zoom',
+                    desc: 'Hanya membutuhkan link ruang Zoom (mandiri dengan Claim Host)',
+                  },
+                  {
+                    value: 'Pendampingan Zoom' as const,
+                    title: 'Butuh Pendampingan Zoom',
+                    desc: 'Membutuhkan link Zoom beserta operator pendamping dari tim TI',
+                  },
+                ].map((opt) => {
+                  const selected = jenisRapat === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setJenisRapat(opt.value)}
+                      className={`text-left p-3.5 rounded-xl border-2 transition-all ${
+                        selected
+                          ? 'border-blue-600 bg-blue-50 text-blue-900 shadow-sm'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold">{opt.title}</div>
+                      <div className={`text-xs mt-0.5 ${selected ? 'text-blue-700' : 'text-slate-500'}`}>
+                        {opt.desc}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Jumlah Kebutuhan Peserta */}
             <div>
               <label className="block text-sm font-semibold text-slate-700 mb-2">
@@ -391,24 +479,84 @@ export const YantiPortalPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 {([300, 1000] as const).map((cap) => {
                   const selected = kapasitas === cap;
+                  const rem = availability ? (cap === 300 ? availability.remaining300 : availability.remaining1000) : null;
+                  const lim = cap === 300 ? 2 : 1;
                   return (
                     <button
                       key={cap}
                       type="button"
                       onClick={() => setKapasitas(cap)}
-                      className={`flex items-center justify-center gap-2.5 p-3.5 rounded-xl border-2 text-sm font-semibold transition-all ${
+                      className={`flex flex-col items-center justify-center gap-1 p-3.5 rounded-xl border-2 text-sm font-semibold transition-all ${
                         selected
                           ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-sm'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      <Users size={18} className={selected ? 'text-blue-600' : 'text-slate-400'} />
-                      <span>{cap} Peserta</span>
+                      <div className="flex items-center gap-2">
+                        <Users size={18} className={selected ? 'text-blue-600' : 'text-slate-400'} />
+                        <span>{cap} Peserta</span>
+                      </div>
+                      {rem !== null && (
+                        <span className={`text-[11px] font-medium ${rem > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
+
+            {/* Live Availability Status */}
+            {waktuSelesai > waktuMulai && (
+              <div className={`rounded-xl border p-3.5 text-xs ${
+                isCheckingAvailability
+                  ? 'bg-slate-50 border-slate-200 text-slate-600'
+                  : availability?.isAvailable === false
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}>
+                {isCheckingAvailability ? (
+                  <div className="flex items-center gap-2">
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Mengecek ketersediaan jadwal Zoom...</span>
+                  </div>
+                ) : availability ? (
+                  availability.isAvailable ? (
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600" />
+                      <div>
+                        <div className="font-semibold">
+                          Jadwal tersedia untuk kapasitas {kapasitas} peserta!
+                        </div>
+                        <div className="text-emerald-700 mt-0.5">
+                          Akun 300: {availability.remaining300}/2 slot tersisa &bull; Akun 1000: {availability.remaining1000}/1 slot tersisa pada jam {waktuMulai} - {waktuSelesai} WIB.
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-2">
+                      <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" />
+                      <div>
+                        <div className="font-semibold">
+                          Jadwal penuh untuk kapasitas {kapasitas} peserta pada jam {waktuMulai} - {waktuSelesai} WIB.
+                        </div>
+                        <div className="mt-1">
+                          {(kapasitas === 1000 ? availability.conflicts1000 : availability.conflicts300).map((c, idx) => (
+                            <span key={idx} className="inline-block mr-2 mb-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">
+                              {c.waktuMulai}-{c.waktuSelesai} ({c.source})
+                            </span>
+                          ))}
+                        </div>
+                        <div className="text-rose-700 mt-0.5">
+                          Silakan pilih jam lain atau ubah kapasitas peserta jika slot lain masih tersedia.
+                        </div>
+                      </div>
+                    </div>
+                  )
+                ) : null}
+              </div>
+            )}
 
             {/* Catatan Lain */}
             <div>
@@ -428,8 +576,8 @@ export const YantiPortalPage: React.FC = () => {
             <div className="pt-2">
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="w-full flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold text-sm shadow-sm transition-colors"
+                disabled={isSubmitting || isCheckingAvailability || availability?.isAvailable === false}
+                className="w-full flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white font-semibold text-sm shadow-sm transition-colors"
               >
                 {isSubmitting ? (
                   <>

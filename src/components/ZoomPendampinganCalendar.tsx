@@ -75,17 +75,26 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
   const [searchTerm, setSearchTerm] = useState('');
   const [operatorFilter, setOperatorFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [jenisRapatFilter, setJenisRapatFilter] = useState('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Clickable Operator filter for the Fokus Operator sidebar
   const [selectedOperatorId, setSelectedOperatorId] = useState<string | null>(null);
 
-  // Filter meetings specifically for "Pendampingan Zoom" and apply header filters
+  const availableJenisRapat = useMemo(() => {
+    const set = new Set<string>(['Pendampingan Zoom', 'Peminjaman Zoom']);
+    meetings.forEach((m) => {
+      if (m.jenisRapat) set.add(m.jenisRapat);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [meetings]);
+
+  // Filter meetings by Jenis Rapat and header filters
   const filteredMeetings = useMemo(() => {
     return meetings.filter((m) => {
-      // 1. Must be Pendampingan Zoom type
-      const isPendampingan = m.jenisRapat === 'Pendampingan Zoom';
-      if (!isPendampingan) return false;
+      // 1. Jenis Rapat filter
+      const matchesJenis = jenisRapatFilter === 'All' || m.jenisRapat === jenisRapatFilter;
+      if (!matchesJenis) return false;
 
       // 2. Search query matches
       const matchesSearch = 
@@ -104,7 +113,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
 
       return matchesSearch && matchesOperator && matchesStatus;
     });
-  }, [meetings, searchTerm, operatorFilter, statusFilter]);
+  }, [meetings, searchTerm, operatorFilter, statusFilter, jenisRapatFilter]);
 
   // Double-filter list of meetings when operator is selected interactively in the Fokus Operator view
   const operatorFilteredMeetings = useMemo(() => {
@@ -127,8 +136,11 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
     const year = currentDate.getFullYear();
     const month = String(currentDate.getMonth() + 1).padStart(2, '0');
     const prefix = `${year}-${month}`;
-    return meetings.filter(m => m.jenisRapat === 'Pendampingan Zoom' && m.tanggal.startsWith(prefix));
-  }, [meetings, currentDate]);
+    return meetings.filter(m =>
+      (jenisRapatFilter === 'All' || m.jenisRapat === jenisRapatFilter) &&
+      m.tanggal.startsWith(prefix)
+    );
+  }, [meetings, currentDate, jenisRapatFilter]);
 
   // Compute total monthly assignments count for each operator
   const operatorMonthlyCounts = useMemo(() => {
@@ -165,7 +177,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
   const availableOperators = useMemo(() => {
     const ids = new Set<string>();
     meetings.forEach((m) => {
-      if (m.jenisRapat === 'Pendampingan Zoom') {
+      if (jenisRapatFilter === 'All' || m.jenisRapat === jenisRapatFilter) {
         const opIds = m.operatorIds || (m.operatorId ? [m.operatorId] : []);
         opIds.forEach(id => ids.add(id));
       }
@@ -174,7 +186,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
     return Array.from(ids)
       .map(id => ({ id, name: usersMap[id] || `ID: ${id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [meetings, usersMap]);
+  }, [meetings, usersMap, jenisRapatFilter]);
 
   // Generate calendar days for the grid (42 cells to cover grid layouts)
   const calendarData = useMemo(() => {
@@ -508,6 +520,21 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
               <option value="Scheduled">Terjadwal</option>
               <option value="Completed">Selesai</option>
               <option value="Cancelled">Batal</option>
+            </select>
+          </div>
+
+          {/* Filter Jenis Rapat */}
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Jenis Rapat</span>
+            <select
+              value={jenisRapatFilter}
+              onChange={(e) => setJenisRapatFilter(e.target.value)}
+              className="w-full text-sm bg-slate-50 text-slate-800 px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-gov-500 font-semibold cursor-pointer h-[38px]"
+            >
+              <option value="All">Semua Jenis Rapat</option>
+              {availableJenisRapat.map((jenis) => (
+                <option key={jenis} value={jenis}>{jenis}</option>
+              ))}
             </select>
           </div>
         </div>

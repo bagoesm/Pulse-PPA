@@ -24,6 +24,91 @@ function normalizeTime(t: string): string {
   return "09:00";
 }
 
+function toMinutes(t: string): number {
+  const [h, m] = normalizeTime(t).split(":").map(Number);
+  return h * 60 + m;
+}
+
+function isTimeOverlap(startA: string, endA: string, startB: string, endB: string): boolean {
+  const a1 = toMinutes(startA);
+  const a2 = toMinutes(endA);
+  const b1 = toMinutes(startB);
+  const b2 = toMinutes(endB);
+  return a1 < b2 && a2 > b1;
+}
+
+async function computeAvailability(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  tanggal: string,
+  waktuMulai: string,
+  waktuSelesai: string
+) {
+  const [{ data: meetings }, { data: pendingRequests }] = await Promise.all([
+    supabaseAdmin
+      .from("zoom_meetings")
+      .select("waktu_mulai, waktu_selesai, status, zoom_accounts (kapasitas)")
+      .eq("tanggal", tanggal)
+      .neq("status", "Cancelled"),
+    supabaseAdmin
+      .from("zoom_requests")
+      .select("waktu_mulai, waktu_selesai, kapasitas, status")
+      .eq("tanggal", tanggal)
+      .eq("status", "Pending"),
+  ]);
+
+  let used300 = 0;
+  let used1000 = 0;
+  const conflicts300: Array<{ waktuMulai: string; waktuSelesai: string; source: string }> = [];
+  const conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }> = [];
+
+  for (const m of meetings || []) {
+    if (!isTimeOverlap(waktuMulai, waktuSelesai, m.waktu_mulai, m.waktu_selesai)) continue;
+    const accCap = (m.zoom_accounts as { kapasitas?: number } | null)?.kapasitas ?? 300;
+    const item = {
+      waktuMulai: normalizeTime(m.waktu_mulai),
+      waktuSelesai: normalizeTime(m.waktu_selesai),
+      source: "Terjadwal",
+    };
+    if (accCap >= 1000) {
+      used1000++;
+      conflicts1000.push(item);
+    } else {
+      used300++;
+      conflicts300.push(item);
+    }
+  }
+
+  for (const r of pendingRequests || []) {
+    if (!isTimeOverlap(waktuMulai, waktuSelesai, r.waktu_mulai, r.waktu_selesai)) continue;
+    const item = {
+      waktuMulai: normalizeTime(r.waktu_mulai),
+      waktuSelesai: normalizeTime(r.waktu_selesai),
+      source: "Menunggu Persetujuan",
+    };
+    if (r.kapasitas === 1000) {
+      used1000++;
+      conflicts1000.push(item);
+    } else {
+      used300++;
+      conflicts300.push(item);
+    }
+  }
+
+  const limit300 = 2;
+  const limit1000 = 1;
+
+  return {
+    limit300,
+    limit1000,
+    used300,
+    used1000,
+    remaining300: Math.max(0, limit300 - used300),
+    remaining1000: Math.max(0, limit1000 - used1000),
+    conflicts300,
+    conflicts1000,
+  };
+}
+
 function computeDurationMinutes(start: string, end: string): number {
   const [sh, sm] = normalizeTime(start).split(":").map(Number);
   const [eh, em] = normalizeTime(end).split(":").map(Number);
@@ -319,6 +404,23 @@ serve(async (req) => {
     }
 
     // ------------------------------------------------------------------------
+    // PUBLIC: checkAvailability (300 = max 2 concurrent, 1000 = max 1)
+    // ------------------------------------------------------------------------
+    if (action === "checkAvailability") {
+      const { tanggal, waktuMulai, waktuSelesai, kapasitas } = payload || {};
+      if (!tanggal || !waktuMulai || !waktuSelesai) {
+        return jsonResponse({ error: "Tanggal dan waktu wajib diisi." }, 400);
+      }
+      const avail = await computeAvailability(supabaseAdmin, tanggal, waktuMulai, waktuSelesai);
+      const cap = Number(kapasitas) === 1000 ? 1000 : 300;
+      const isAvailable = cap === 1000 ? avail.remaining1000 > 0 : avail.remaining300 > 0;
+      return jsonResponse({
+        ...avail,
+        isAvailable,
+      });
+    }
+
+    // ------------------------------------------------------------------------
     // PUBLIC: submitRequest (YANTI public Zoom link request form)
     // ------------------------------------------------------------------------
     if (action === "submitRequest") {
@@ -332,6 +434,7 @@ serve(async (req) => {
         noHp,
         unitKerja,
         kapasitas,
+        jenisRapat,
         catatanPemohon,
       } = payload || {};
 
@@ -358,6 +461,24 @@ serve(async (req) => {
         return jsonResponse({ error: "Jumlah kebutuhan peserta harus 300 atau 1000." }, 400);
       }
 
+      // Server-side availability guard (300 = max 2 concurrent, 1000 = max 1)
+      const avail = await computeAvailability(supabaseAdmin, tanggal, waktuMulai, waktuSelesai);
+      if (capNum === 300 && avail.remaining300 <= 0) {
+        return jsonResponse(
+          { error: "Jadwal untuk kapasitas 300 peserta pada jam tersebut sudah penuh (maksimal 2 agenda bersamaan)." },
+          409
+        );
+      }
+      if (capNum === 1000 && avail.remaining1000 <= 0) {
+        return jsonResponse(
+          { error: "Jadwal untuk kapasitas 1000 peserta pada jam tersebut sudah penuh (maksimal 1 agenda)." },
+          409
+        );
+      }
+
+      const validJenisRapat =
+        jenisRapat === "Pendampingan Zoom" ? "Pendampingan Zoom" : "Peminjaman Zoom";
+
       const { data: inserted, error: insertError } = await supabaseAdmin
         .from("zoom_requests")
         .insert({
@@ -370,6 +491,7 @@ serve(async (req) => {
           no_hp: noHp.trim(),
           unit_kerja: unitKerja.trim(),
           kapasitas: capNum,
+          jenis_rapat: validJenisRapat,
           catatan_pemohon: catatanPemohon?.trim() || null,
           status: "Pending",
         })
@@ -392,6 +514,7 @@ serve(async (req) => {
         noHp: inserted.no_hp,
         unitKerja: inserted.unit_kerja,
         kapasitas: inserted.kapasitas,
+        jenisRapat: inserted.jenis_rapat,
         catatanPemohon: inserted.catatan_pemohon || "-",
       });
 
@@ -424,6 +547,7 @@ serve(async (req) => {
         waitingRoom,
         joinBeforeHost,
         customPasscode,
+        jenisRapat,
       } = payload || {};
 
       if (!requestId) {
@@ -453,6 +577,7 @@ serve(async (req) => {
       const finalJudul = judul?.trim() || reqRow.judul;
       const finalWaitingRoom = typeof waitingRoom === "boolean" ? waitingRoom : false;
       const finalJoinBeforeHost = typeof joinBeforeHost === "boolean" ? joinBeforeHost : true;
+      const finalJenisRapat = jenisRapat?.trim() || reqRow.jenis_rapat || "Peminjaman Zoom";
 
       let zoomLink = manualZoomLink?.trim() || "";
       let meetingId = manualMeetingId?.trim() || "";
@@ -511,7 +636,7 @@ serve(async (req) => {
           kegiatan: finalJudul,
           lokasi: "Zoom Meeting",
           unit_kerja: reqRow.unit_kerja,
-          jenis_rapat: "Rapat Koordinasi",
+          jenis_rapat: finalJenisRapat,
           status: "Scheduled",
           zoom_link: zoomLink,
           meeting_id: meetingId || null,
@@ -541,6 +666,7 @@ serve(async (req) => {
           host_key: hostKey || null,
           waiting_room: finalWaitingRoom,
           join_before_host: finalJoinBeforeHost,
+          jenis_rapat: finalJenisRapat,
           updated_at: new Date().toISOString(),
         })
         .eq("id", requestId)
@@ -638,6 +764,7 @@ serve(async (req) => {
         zoomLink,
         meetingId,
         catatanEditor,
+        jenisRapat,
         syncZoomApi,
         resendEmail,
       } = payload || {};
@@ -667,6 +794,7 @@ serve(async (req) => {
       const finalZoomLink = zoomLink?.trim() || reqRow.zoom_link || "";
       const finalMeetingId = meetingId !== undefined ? meetingId.trim() : (reqRow.meeting_id || "");
       const finalCatatan = catatanEditor !== undefined ? catatanEditor.trim() : (reqRow.catatan_editor || "");
+      const finalJenisRapat = jenisRapat?.trim() || reqRow.jenis_rapat || "Peminjaman Zoom";
 
       if (syncZoomApi && finalMeetingId) {
         await updateZoomMeetingViaApi(finalMeetingId, {
@@ -703,6 +831,7 @@ serve(async (req) => {
             zoom_link: finalZoomLink || null,
             meeting_id: finalMeetingId || null,
             passcode: finalPasscode || null,
+            jenis_rapat: finalJenisRapat,
             undangan_text: undanganText,
             updated_at: new Date().toISOString(),
           })
@@ -722,6 +851,7 @@ serve(async (req) => {
           host_key: finalHostKey || null,
           waiting_room: finalWaitingRoom,
           join_before_host: finalJoinBeforeHost,
+          jenis_rapat: finalJenisRapat,
           catatan_editor: finalCatatan || null,
           updated_at: new Date().toISOString(),
         })

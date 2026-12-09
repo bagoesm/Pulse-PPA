@@ -62,6 +62,9 @@ function buildDetailTable(data) {
       '<tr><td style="padding:8px 0; color:#64748b;">No. HP / WhatsApp</td><td style="padding:8px 0;">' + escapeHtml(dataOrDash(data.noHp)) + '</td></tr>' +
       '<tr><td style="padding:8px 0; color:#64748b;">Satker / Unit</td><td style="padding:8px 0;">' + escapeHtml(data.unitKerja) + '</td></tr>' +
       '<tr><td style="padding:8px 0; color:#64748b;">Kapasitas Peserta</td><td style="padding:8px 0;">' + escapeHtml(data.kapasitas) + ' Peserta</td></tr>' +
+      (data.jenisRapat
+        ? '<tr><td style="padding:8px 0; color:#64748b;">Jenis Layanan</td><td style="padding:8px 0;">' + escapeHtml(data.jenisRapat) + '</td></tr>'
+        : '') +
       (data.catatanPemohon && data.catatanPemohon !== '-'
         ? '<tr><td style="padding:8px 0; color:#64748b;">Catatan Pemohon</td><td style="padding:8px 0;">' + escapeHtml(data.catatanPemohon) + '</td></tr>'
         : '') +
