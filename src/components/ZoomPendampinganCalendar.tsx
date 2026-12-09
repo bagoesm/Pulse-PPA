@@ -76,6 +76,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
   const [operatorFilter, setOperatorFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [jenisRapatFilter, setJenisRapatFilter] = useState('All');
+  const [accountFilter, setAccountFilter] = useState('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Clickable Operator filter for the Fokus Operator sidebar
@@ -111,9 +112,12 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
       // 4. Status filter matches
       const matchesStatus = statusFilter === 'All' || m.status === statusFilter;
 
-      return matchesSearch && matchesOperator && matchesStatus;
+      // 5. Account filter matches
+      const matchesAccount = accountFilter === 'All' || m.zoomAccountId === accountFilter;
+
+      return matchesSearch && matchesOperator && matchesStatus && matchesAccount;
     });
-  }, [meetings, searchTerm, operatorFilter, statusFilter, jenisRapatFilter]);
+  }, [meetings, searchTerm, operatorFilter, statusFilter, jenisRapatFilter, accountFilter]);
 
   // Double-filter list of meetings when operator is selected interactively in the Fokus Operator view
   const operatorFilteredMeetings = useMemo(() => {
@@ -534,6 +538,21 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
               <option value="All">Semua Jenis Rapat</option>
               {availableJenisRapat.map((jenis) => (
                 <option key={jenis} value={jenis}>{jenis}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Filter Akun Zoom */}
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Akun Zoom</span>
+            <select
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              className="w-full text-sm bg-slate-50 text-slate-800 px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-gov-500 font-semibold cursor-pointer h-[38px]"
+            >
+              <option value="All">Semua Akun Zoom</option>
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>{acc.name}</option>
               ))}
             </select>
           </div>

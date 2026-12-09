@@ -1,6 +1,6 @@
 // src/components/AddZoomScheduleModal.tsx
 import React, { useState, useEffect } from 'react';
-import { X, Sparkles, Plus, Check, MapPin, Briefcase, FileText, Video, Calendar, Clock, User as UserIcon } from 'lucide-react';
+import { X, Sparkles, Plus, Check, MapPin, Briefcase, FileText, Video, Calendar, Clock, User as UserIcon, RefreshCw, Shield, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { ZoomMeeting, ZoomAccount, ZoomRoom, ZoomMeetingType, User } from '../../types';
 import { zoomService } from '../services/ZoomService';
 import { aiExtractorService } from '../services/aiExtractorService';
@@ -53,6 +53,22 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
   const [isExtracting, setIsExtracting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Zoom API Sync & Validation States
+  const [syncWithZoomApi, setSyncWithZoomApi] = useState(true);
+  const [waitingRoom, setWaitingRoom] = useState(false);
+  const [joinBeforeHost, setJoinBeforeHost] = useState(true);
+  const [isPullingSettings, setIsPullingSettings] = useState(false);
+  const [isCheckingAvail, setIsCheckingAvail] = useState(false);
+  const [availResult, setAvailResult] = useState<{
+    limit300: number;
+    limit500: number;
+    limit1000: number;
+    remaining300: number;
+    remaining500: number;
+    remaining1000: number;
+    isAvailable: boolean;
+  } | null>(null);
   
   // Inline Add States
   const [showAddRoom, setShowAddRoom] = useState(false);
@@ -85,11 +101,47 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
         setPasscode(initialData.passcode || '');
         setUndanganText(initialData.undanganText || '');
         setStatus(initialData.status);
+        setSyncWithZoomApi(Boolean(initialData.meetingId));
+        setWaitingRoom(false);
+        setJoinBeforeHost(true);
+        setAvailResult(null);
       } else {
         resetForm();
       }
     }
   }, [isOpen, initialData]);
+
+  // Live schedule availability check when creating new meeting
+  useEffect(() => {
+    if (!isOpen || initialData) return;
+    if (!tanggal || !waktuMulai || !waktuSelesai || waktuSelesai <= waktuMulai) {
+      setAvailResult(null);
+      return;
+    }
+    const selectedAcc = zoomAccounts.find(a => a.id === zoomAccountId);
+    const cap = selectedAcc?.kapasitas ?? 300;
+    let active = true;
+    const timer = setTimeout(async () => {
+      setIsCheckingAvail(true);
+      try {
+        const res = await zoomService.checkAvailability({
+          tanggal,
+          waktuMulai,
+          waktuSelesai,
+          kapasitas: cap,
+        });
+        if (active) setAvailResult(res);
+      } catch {
+        // Ignore silent check errors
+      } finally {
+        if (active) setIsCheckingAvail(false);
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [isOpen, initialData, tanggal, waktuMulai, waktuSelesai, zoomAccountId, zoomAccounts]);
 
   const resetForm = () => {
     setKegiatan('');
@@ -108,7 +160,35 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
     setPasscode('');
     setUndanganText('');
     setStatus('Scheduled');
+    setSyncWithZoomApi(true);
+    setWaitingRoom(false);
+    setJoinBeforeHost(true);
+    setAvailResult(null);
     setError(null);
+  };
+
+  const handlePullZoomSettings = async () => {
+    if (!meetingId.trim()) {
+      setError('Masukkan Meeting ID terlebih dahulu untuk menarik setting dari Zoom.');
+      return;
+    }
+    setIsPullingSettings(true);
+    setError(null);
+    try {
+      const details = await zoomService.getZoomMeetingSettings({
+        meetingId: meetingId.trim(),
+        zoomAccountId: zoomAccountId || undefined,
+      });
+      if (details.topic) setKegiatan(details.topic);
+      if (details.joinUrl) setZoomLink(details.joinUrl);
+      if (details.passcode) setPasscode(details.passcode);
+      setWaitingRoom(details.waitingRoom);
+      setJoinBeforeHost(details.joinBeforeHost);
+    } catch (err: any) {
+      setError(err?.message || 'Gagal menarik setting dari Zoom.');
+    } finally {
+      setIsPullingSettings(false);
+    }
   };
 
   const fetchMasterData = async () => {
@@ -271,28 +351,84 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
       return;
     }
 
+    if (waktuSelesai <= waktuMulai) {
+      setError('Waktu selesai harus lebih besar dari waktu mulai.');
+      return;
+    }
+
+    if (!initialData && availResult && !availResult.isAvailable) {
+      setError('Slot jadwal pada jam & kapasitas akun Zoom tersebut sudah penuh. Silakan pilih jam atau akun lain.');
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
 
-    const meetingData: Omit<ZoomMeeting, 'id' | 'createdAt' | 'updatedAt'> = {
-      zoomAccountId: zoomAccountId || null,
-      tanggal,
-      waktuMulai,
-      waktuSelesai,
-      kegiatan: kegiatan.trim(),
-      operatorId: operatorIds.length > 0 ? operatorIds[0] : null,
-      operatorIds,
-      lokasi,
-      unitKerja,
-      jenisRapat,
-      status,
-      zoomLink: zoomLink.trim() || undefined,
-      meetingId: meetingId.trim() || undefined,
-      passcode: passcode.trim() || undefined,
-      undanganText: undanganText.trim() || undefined
-    };
-
     try {
+      let finalZoomLink = zoomLink.trim();
+      let finalMeetingId = meetingId.trim();
+      let finalPasscode = passcode.trim();
+      let finalUndanganText = undanganText.trim();
+
+      if (!initialData && syncWithZoomApi && !finalZoomLink) {
+        const created = await zoomService.createDirectZoomMeeting({
+          zoomAccountId: zoomAccountId || undefined,
+          kegiatan: kegiatan.trim(),
+          tanggal,
+          waktuMulai,
+          waktuSelesai,
+          passcode: finalPasscode || undefined,
+          waitingRoom,
+          joinBeforeHost,
+        });
+        finalZoomLink = created.joinUrl;
+        finalMeetingId = created.meetingId;
+        finalPasscode = created.passcode;
+        if (!finalUndanganText) {
+          finalUndanganText = [
+            `Topik: ${kegiatan.trim()}`,
+            `Tanggal: ${tanggal}`,
+            `Waktu: ${waktuMulai} - ${waktuSelesai} WIB`,
+            `Join Zoom Meeting: ${finalZoomLink}`,
+            finalMeetingId ? `Meeting ID: ${finalMeetingId}` : null,
+            finalPasscode ? `Passcode: ${finalPasscode}` : null,
+            created.hostKey ? `Host Key (Claim Host): ${created.hostKey}` : null,
+          ]
+            .filter(Boolean)
+            .join('\n');
+        }
+      } else if (initialData && syncWithZoomApi && finalMeetingId) {
+        await zoomService.updateDirectZoomMeeting({
+          meetingId: finalMeetingId,
+          zoomAccountId: zoomAccountId || undefined,
+          kegiatan: kegiatan.trim(),
+          tanggal,
+          waktuMulai,
+          waktuSelesai,
+          passcode: finalPasscode || undefined,
+          waitingRoom,
+          joinBeforeHost,
+        });
+      }
+
+      const meetingData: Omit<ZoomMeeting, 'id' | 'createdAt' | 'updatedAt'> = {
+        zoomAccountId: zoomAccountId || null,
+        tanggal,
+        waktuMulai,
+        waktuSelesai,
+        kegiatan: kegiatan.trim(),
+        operatorId: operatorIds.length > 0 ? operatorIds[0] : null,
+        operatorIds,
+        lokasi,
+        unitKerja,
+        jenisRapat,
+        status,
+        zoomLink: finalZoomLink || undefined,
+        meetingId: finalMeetingId || undefined,
+        passcode: finalPasscode || undefined,
+        undanganText: finalUndanganText || undefined
+      };
+
       let savedMeeting: ZoomMeeting;
       if (initialData) {
         savedMeeting = await zoomService.updateMeeting(initialData.id, meetingData);
@@ -439,6 +575,40 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* Live Schedule Availability Validation (New Schedule) */}
+            {!initialData && waktuSelesai > waktuMulai && (
+              <div className={`rounded-xl border p-3.5 text-xs ${
+                isCheckingAvail
+                  ? 'bg-slate-50 border-slate-200 text-slate-600'
+                  : availResult?.isAvailable === false
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}>
+                {isCheckingAvail ? (
+                  <div className="flex items-center gap-2">
+                    <RefreshCw size={14} className="animate-spin" />
+                    <span>Memvalidasi ketersediaan jadwal Zoom...</span>
+                  </div>
+                ) : availResult ? (
+                  availResult.isAvailable ? (
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                      <span>
+                        <strong>Jadwal tersedia!</strong> Sisa slot &mdash; 300: {availResult.remaining300}/{availResult.limit300} &bull; 500: {availResult.remaining500}/{availResult.limit500} &bull; 1000: {availResult.remaining1000}/{availResult.limit1000}.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <AlertCircle size={16} className="text-rose-600 shrink-0" />
+                      <span>
+                        <strong>Jadwal penuh</strong> untuk kapasitas akun Zoom yang dipilih pada jam {waktuMulai} - {waktuSelesai} WIB. Silakan pilih jam atau akun lain.
+                      </span>
+                    </div>
+                  )
+                ) : null}
+              </div>
+            )}
 
             {/* 3. Penyelenggara & Jenis Rapat */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -676,11 +846,69 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
               </div>
             </div>
 
-            {/* 5. Detail Zoom (Link, ID, Passcode) */}
+            {/* 5. Detail Zoom (Link, ID, Passcode & API Sync) */}
             <div className="bg-slate-50/50 p-5 rounded-2xl border border-slate-100 space-y-4">
-              <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider">
-                Informasi Tautan & Detail Rapat Zoom
-              </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider">
+                  Informasi Tautan &amp; Detail Rapat Zoom
+                </h4>
+                {meetingId.trim() && (
+                  <button
+                    type="button"
+                    onClick={handlePullZoomSettings}
+                    disabled={isPullingSettings}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold transition-colors"
+                  >
+                    <RefreshCw size={13} className={isPullingSettings ? 'animate-spin' : ''} />
+                    {isPullingSettings ? 'Menarik...' : 'Tarik Setting dari Zoom'}
+                  </button>
+                )}
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-blue-50 border border-blue-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncWithZoomApi}
+                  onChange={(e) => setSyncWithZoomApi(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <div className="text-xs">
+                  <div className="font-semibold text-blue-900">
+                    {initialData
+                      ? 'Sinkronkan perubahan ke Zoom API (jika Meeting ID terisi)'
+                      : 'Buat link & meeting otomatis langsung di Zoom API'}
+                  </div>
+                  <div className="text-blue-700 mt-0.5">
+                    {initialData
+                      ? 'Perubahan judul, waktu, password, ruang tunggu, dan gabung kapan saja akan langsung diperbarui di Zoom.'
+                      : 'Jika Link Zoom dikosongkan, sistem otomatis membuat meeting di akun Zoom (300/500/1000) dan mengisi Link, Meeting ID, & Passcode.'}
+                  </div>
+                </div>
+              </label>
+
+              {syncWithZoomApi && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-white border border-slate-200">
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={waitingRoom}
+                      onChange={(e) => setWaitingRoom(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <Shield size={13} className="text-slate-400" />
+                    <span>Aktifkan Ruang Tunggu (Waiting Room)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={joinBeforeHost}
+                      onChange={(e) => setJoinBeforeHost(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Izinkan peserta bergabung kapan saja</span>
+                  </label>
+                </div>
+              )}
               
               <div className="space-y-1.5">
                 <label className="block text-base font-semibold text-slate-700">

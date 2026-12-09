@@ -1,5 +1,5 @@
 // src/components/PelayananZoomPage.tsx
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { 
   Video, Calendar, Clock, User as UserIcon, MapPin, 
   Search, Filter, Plus, FileText, CheckCircle2, XCircle, 
@@ -258,7 +258,7 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
       await fetchData();
       showNotification?.(
         'Sinkronisasi Zoom Selesai',
-        `${res.importedCount} jadwal baru ditarik dari akun Zoom 300, 500, & 1000 (${res.skippedCount} sudah ada).`,
+        `${res.importedCount} baru, ${res.updatedCount} diperbarui, ${res.cancelledCount} dibatalkan (${res.skippedCount} tetap).`,
         'success'
       );
     } catch (err: any) {
@@ -291,10 +291,32 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
     setIsExportModalOpen(false);
   };
 
+  const hasAutoSyncedRef = useRef(false);
+
   useEffect(() => {
     fetchData();
     fetchUsers();
   }, []);
+
+  // Automatically sync upcoming Zoom meetings (300, 500, 1000) once on page load for editors
+  useEffect(() => {
+    if (!isDatinOrAdmin || hasAutoSyncedRef.current) return;
+    hasAutoSyncedRef.current = true;
+    zoomService.syncZoomMeetings()
+      .then(async (res) => {
+        if (res.importedCount > 0 || res.updatedCount > 0 || res.cancelledCount > 0) {
+          await fetchData();
+          showNotification?.(
+            'Sinkronisasi Otomatis Zoom',
+            `Sinkron 2 arah selesai: ${res.importedCount} baru, ${res.updatedCount} diperbarui, ${res.cancelledCount} dibatalkan.`,
+            'info'
+          );
+        }
+      })
+      .catch(() => {
+        // Silent background sync; manual button remains available
+      });
+  }, [isDatinOrAdmin]);
 
   const fetchData = async () => {
     try {
@@ -390,16 +412,27 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   };
 
   const handleDeleteMeeting = async (id: string) => {
-    if (!window.confirm('Apakah Anda yakin ingin menghapus jadwal pelayanan Zoom ini?')) return;
+    const targetMeeting = meetings.find(m => m.id === id);
+    const hasZoomId = Boolean(targetMeeting?.meetingId?.trim());
+    const confirmMsg = hasZoomId
+      ? 'Apakah Anda yakin ingin menghapus jadwal ini? Meeting di Zoom juga akan ikut dihapus.'
+      : 'Apakah Anda yakin ingin menghapus jadwal pelayanan Zoom ini?';
+    if (!window.confirm(confirmMsg)) return;
 
     try {
       setLoading(true);
+      if (hasZoomId && targetMeeting?.meetingId) {
+        await zoomService.deleteDirectZoomMeeting({
+          meetingId: targetMeeting.meetingId,
+          zoomAccountId: targetMeeting.zoomAccountId,
+        });
+      }
       await zoomService.deleteMeeting(id);
       setSelectedMeetingDetail(null);
       fetchData();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error deleting meeting:', err);
-      setError('Gagal menghapus jadwal rapat.');
+      setError(err?.message || 'Gagal menghapus jadwal rapat.');
       setLoading(false);
     }
   };

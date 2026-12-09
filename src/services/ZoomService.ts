@@ -614,7 +614,13 @@ export class ZoomService {
     };
   }
 
-  async syncZoomMeetings(): Promise<{ importedCount: number; skippedCount: number; totalFetched: number }> {
+  async syncZoomMeetings(): Promise<{
+    importedCount: number;
+    updatedCount: number;
+    cancelledCount: number;
+    skippedCount: number;
+    totalFetched: number;
+  }> {
     const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
       body: {
         action: 'syncZoomMeetings',
@@ -624,9 +630,101 @@ export class ZoomService {
     if (data?.error) throw new Error(data.error);
     return {
       importedCount: Number(data?.importedCount ?? 0),
+      updatedCount: Number(data?.updatedCount ?? 0),
+      cancelledCount: Number(data?.cancelledCount ?? 0),
       skippedCount: Number(data?.skippedCount ?? 0),
       totalFetched: Number(data?.totalFetched ?? 0),
     };
+  }
+
+  async deleteDirectZoomMeeting(payload: {
+    meetingId: string;
+    zoomAccountId?: string | null;
+  }): Promise<void> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: { action: 'deleteDirectZoomMeeting', payload },
+    });
+    if (error) throw new Error(error.message || 'Gagal menghapus meeting di Zoom.');
+    if (data?.error) throw new Error(data.error);
+  }
+
+  async checkAvailability(payload: {
+    tanggal: string;
+    waktuMulai: string;
+    waktuSelesai: string;
+    kapasitas: number;
+  }): Promise<{
+    limit300: number;
+    limit500: number;
+    limit1000: number;
+    remaining300: number;
+    remaining500: number;
+    remaining1000: number;
+    isAvailable: boolean;
+    conflicts300: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+    conflicts500: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+    conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+  }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: { action: 'checkAvailability', payload },
+    });
+    if (error) throw new Error(error.message || 'Gagal mengecek ketersediaan jadwal.');
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
+  async createDirectZoomMeeting(payload: {
+    zoomAccountId?: string;
+    kegiatan: string;
+    tanggal: string;
+    waktuMulai: string;
+    waktuSelesai: string;
+    passcode?: string;
+    waitingRoom: boolean;
+    joinBeforeHost: boolean;
+  }): Promise<{ joinUrl: string; meetingId: string; passcode: string; hostKey: string }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: { action: 'createDirectZoomMeeting', payload },
+    });
+    if (error) throw new Error(error.message || 'Gagal membuat meeting di Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
+  async updateDirectZoomMeeting(payload: {
+    meetingId: string;
+    zoomAccountId?: string;
+    kegiatan: string;
+    tanggal: string;
+    waktuMulai: string;
+    waktuSelesai: string;
+    passcode?: string;
+    waitingRoom: boolean;
+    joinBeforeHost: boolean;
+  }): Promise<void> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: { action: 'updateDirectZoomMeeting', payload },
+    });
+    if (error) throw new Error(error.message || 'Gagal memperbarui meeting di Zoom.');
+    if (data?.error) throw new Error(data.error);
+  }
+
+  async getZoomMeetingSettings(payload: {
+    meetingId: string;
+    zoomAccountId?: string;
+  }): Promise<{
+    topic: string;
+    joinUrl: string;
+    passcode: string;
+    waitingRoom: boolean;
+    joinBeforeHost: boolean;
+  }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: { action: 'getZoomMeetingSettings', payload },
+    });
+    if (error) throw new Error(error.message || 'Gagal menarik setting dari Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return data;
   }
 
   private mapRequestFromDB(row: any): ZoomRequest {
