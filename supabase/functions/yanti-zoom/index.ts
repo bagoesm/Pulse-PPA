@@ -37,6 +37,14 @@ function isTimeOverlap(startA: string, endA: string, startB: string, endB: strin
   return a1 < b2 && a2 > b1;
 }
 
+function formatWibDate(ms: number): string {
+  const wib = new Date(ms + 7 * 60 * 60 * 1000);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(wib.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function formatWibTime(ms: number): string {
   // Format UTC epoch ms to HH:MM in Asia/Jakarta (UTC+7)
   const wib = new Date(ms + 7 * 60 * 60 * 1000);
@@ -45,24 +53,31 @@ function formatWibTime(ms: number): string {
   return `${hh}:${mm}`;
 }
 
-const CHECKED_ZOOM_EMAILS = new Set([
+const CHECKED_ZOOM_300_EMAILS = new Set([
   "anugrah@kemenpppa.go.id",
   "datin@kemenpppa.go.id",
   "birodatin02@gmail.com",
   "birodatin@kemenpppa.go.id",
 ]);
 
-async function fetchZoomApiUpcomingMeetings(
-  emailToCapacity: Map<string, number>
+const CHECKED_ZOOM_500_EMAILS = new Set([
+  "birodatin.kpppa@gmail.com",
+]);
+
+async function fetchMeetingsForZoomToken(
+  token: string,
+  allowedEmails: Set<string> | null,
+  fixedCapacity?: number
 ): Promise<Array<{
   meetingId: string;
+  topic: string;
+  joinUrl: string;
   startMs: number;
   endMs: number;
   kapasitas: number;
   hostEmail: string;
 }>> {
   try {
-    const token = await getZoomAccessToken();
     const usersRes = await fetch(
       "https://api.zoom.us/v2/users?status=active&page_size=100",
       { headers: { Authorization: `Bearer ${token}` } }
@@ -73,7 +88,8 @@ async function fetchZoomApiUpcomingMeetings(
     }
     const usersData = await usersRes.json();
     const users: Array<{ id: string; email?: string }> = (usersData.users || []).filter(
-      (u: { email?: string }) => CHECKED_ZOOM_EMAILS.has((u.email || "").toLowerCase().trim())
+      (u: { email?: string }) =>
+        !allowedEmails || allowedEmails.has((u.email || "").toLowerCase().trim())
     );
 
     const perUserMeetings = await Promise.all(
@@ -85,15 +101,17 @@ async function fetchZoomApiUpcomingMeetings(
           );
           if (!mRes.ok) return [];
           const mData = await mRes.json();
-          const hostEmail = (u.email || "").toLowerCase();
-          const cap = emailToCapacity.get(hostEmail) ?? 300;
+          const hostEmail = (u.email || "").toLowerCase().trim();
+          const cap = fixedCapacity ?? (CHECKED_ZOOM_500_EMAILS.has(hostEmail) ? 500 : 300);
           return (mData.meetings || [])
             .filter((m: { start_time?: string }) => Boolean(m.start_time))
-            .map((m: { id: number | string; start_time: string; duration?: number }) => {
+            .map((m: { id: number | string; topic?: string; join_url?: string; start_time: string; duration?: number }) => {
               const startMs = Date.parse(m.start_time);
               const endMs = startMs + (Number(m.duration) || 60) * 60 * 1000;
               return {
                 meetingId: String(m.id),
+                topic: m.topic || "Zoom Meeting",
+                joinUrl: m.join_url || "",
                 startMs,
                 endMs,
                 kapasitas: cap,
@@ -108,9 +126,55 @@ async function fetchZoomApiUpcomingMeetings(
 
     return perUserMeetings.flat();
   } catch (err) {
-    console.warn("fetchZoomApiUpcomingMeetings error:", err);
+    console.warn("fetchMeetingsForZoomToken error:", err);
     return [];
   }
+}
+
+async function fetchZoomApiUpcomingMeetings(): Promise<Array<{
+  meetingId: string;
+  topic: string;
+  joinUrl: string;
+  startMs: number;
+  endMs: number;
+  kapasitas: number;
+  hostEmail: string;
+}>> {
+  const results: Array<{
+    meetingId: string;
+    topic: string;
+    joinUrl: string;
+    startMs: number;
+    endMs: number;
+    kapasitas: number;
+    hostEmail: string;
+  }> = [];
+
+  try {
+    const primaryToken = await getZoomAccessToken(false);
+    const primaryAllowed = new Set([...CHECKED_ZOOM_300_EMAILS, ...CHECKED_ZOOM_500_EMAILS]);
+    const primaryMeetings = await fetchMeetingsForZoomToken(primaryToken, primaryAllowed);
+    results.push(...primaryMeetings);
+  } catch (err) {
+    console.warn("Primary Zoom fetch error:", err);
+  }
+
+  // Optional second Zoom Developer Account for 1000-capacity
+  if (
+    Deno.env.get("ZOOM_1000_ACCOUNT_ID") &&
+    Deno.env.get("ZOOM_1000_CLIENT_ID") &&
+    Deno.env.get("ZOOM_1000_CLIENT_SECRET")
+  ) {
+    try {
+      const token1000 = await getZoomAccessToken(true);
+      const meetings1000 = await fetchMeetingsForZoomToken(token1000, null, 1000);
+      results.push(...meetings1000);
+    } catch (err) {
+      console.warn("Zoom 1000 account fetch error:", err);
+    }
+  }
+
+  return results;
 }
 
 async function computeAvailability(
@@ -119,8 +183,7 @@ async function computeAvailability(
   waktuMulai: string,
   waktuSelesai: string
 ) {
-  const [{ data: accounts }, { data: meetings }, { data: pendingRequests }] = await Promise.all([
-    supabaseAdmin.from("zoom_accounts").select("email, kapasitas").eq("is_active", true),
+  const [{ data: meetings }, { data: pendingRequests }] = await Promise.all([
     supabaseAdmin
       .from("zoom_meetings")
       .select("meeting_id, waktu_mulai, waktu_selesai, status, zoom_accounts (kapasitas)")
@@ -133,41 +196,42 @@ async function computeAvailability(
       .eq("status", "Pending"),
   ]);
 
-  const emailToCapacity = new Map<string, number>();
-  for (const acc of accounts || []) {
-    if (acc.email) {
-      emailToCapacity.set(String(acc.email).toLowerCase().trim(), Number(acc.kapasitas) || 300);
-    }
-  }
-
   const reqStartMs = Date.parse(`${tanggal}T${normalizeTime(waktuMulai)}:00+07:00`);
   const reqEndMs = Date.parse(`${tanggal}T${normalizeTime(waktuSelesai)}:00+07:00`);
 
   let used300 = 0;
+  let used500 = 0;
   let used1000 = 0;
   const conflicts300: Array<{ waktuMulai: string; waktuSelesai: string; source: string }> = [];
+  const conflicts500: Array<{ waktuMulai: string; waktuSelesai: string; source: string }> = [];
   const conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }> = [];
   const seenZoomMeetingIds = new Set<string>();
 
-  // 1. Live Zoom API check across ALL users in the Zoom account
-  const zoomApiMeetings = await fetchZoomApiUpcomingMeetings(emailToCapacity);
+  const pushConflict = (cap: number, item: { waktuMulai: string; waktuSelesai: string; source: string }) => {
+    if (cap >= 1000) {
+      used1000++;
+      conflicts1000.push(item);
+    } else if (cap >= 500) {
+      used500++;
+      conflicts500.push(item);
+    } else {
+      used300++;
+      conflicts300.push(item);
+    }
+  };
+
+  // 1. Live Zoom API check across configured 300/500 accounts (+ optional 1000 account)
+  const zoomApiMeetings = await fetchZoomApiUpcomingMeetings();
   for (const zm of zoomApiMeetings) {
     if (Number.isNaN(zm.startMs) || Number.isNaN(zm.endMs)) continue;
     if (reqStartMs < zm.endMs && reqEndMs > zm.startMs) {
       if (seenZoomMeetingIds.has(zm.meetingId)) continue;
       seenZoomMeetingIds.add(zm.meetingId);
-      const item = {
+      pushConflict(zm.kapasitas, {
         waktuMulai: formatWibTime(zm.startMs),
         waktuSelesai: formatWibTime(zm.endMs),
         source: "Zoom Aktif",
-      };
-      if (zm.kapasitas >= 1000) {
-        used1000++;
-        conflicts1000.push(item);
-      } else {
-        used300++;
-        conflicts300.push(item);
-      }
+      });
     }
   }
 
@@ -177,48 +241,39 @@ async function computeAvailability(
     if (cleanId && seenZoomMeetingIds.has(cleanId)) continue;
     if (!isTimeOverlap(waktuMulai, waktuSelesai, m.waktu_mulai, m.waktu_selesai)) continue;
     const accCap = (m.zoom_accounts as { kapasitas?: number } | null)?.kapasitas ?? 300;
-    const item = {
+    pushConflict(accCap, {
       waktuMulai: normalizeTime(m.waktu_mulai),
       waktuSelesai: normalizeTime(m.waktu_selesai),
       source: "Terjadwal",
-    };
-    if (accCap >= 1000) {
-      used1000++;
-      conflicts1000.push(item);
-    } else {
-      used300++;
-      conflicts300.push(item);
-    }
+    });
   }
 
   // 3. Pending YANTI requests
   for (const r of pendingRequests || []) {
     if (!isTimeOverlap(waktuMulai, waktuSelesai, r.waktu_mulai, r.waktu_selesai)) continue;
-    const item = {
+    pushConflict(Number(r.kapasitas) || 300, {
       waktuMulai: normalizeTime(r.waktu_mulai),
       waktuSelesai: normalizeTime(r.waktu_selesai),
       source: "Menunggu Persetujuan",
-    };
-    if (r.kapasitas === 1000) {
-      used1000++;
-      conflicts1000.push(item);
-    } else {
-      used300++;
-      conflicts300.push(item);
-    }
+    });
   }
 
-  const limit300 = 2;
+  const limit300 = CHECKED_ZOOM_300_EMAILS.size * 2; // 4 * 2 = 8
+  const limit500 = CHECKED_ZOOM_500_EMAILS.size;     // 1
   const limit1000 = 1;
 
   return {
     limit300,
+    limit500,
     limit1000,
     used300,
+    used500,
     used1000,
     remaining300: Math.max(0, limit300 - used300),
+    remaining500: Math.max(0, limit500 - used500),
     remaining1000: Math.max(0, limit1000 - used1000),
     conflicts300,
+    conflicts500,
     conflicts1000,
   };
 }
@@ -230,14 +285,22 @@ function computeDurationMinutes(start: string, end: string): number {
   return diff >= 15 ? diff : 60;
 }
 
-async function getZoomAccessToken(): Promise<string> {
-  const accountId = Deno.env.get("ZOOM_ACCOUNT_ID");
-  const clientId = Deno.env.get("ZOOM_CLIENT_ID");
-  const clientSecret = Deno.env.get("ZOOM_CLIENT_SECRET");
+async function getZoomAccessToken(use1000Account = false): Promise<string> {
+  const accountId = use1000Account
+    ? Deno.env.get("ZOOM_1000_ACCOUNT_ID")
+    : Deno.env.get("ZOOM_ACCOUNT_ID");
+  const clientId = use1000Account
+    ? Deno.env.get("ZOOM_1000_CLIENT_ID")
+    : Deno.env.get("ZOOM_CLIENT_ID");
+  const clientSecret = use1000Account
+    ? Deno.env.get("ZOOM_1000_CLIENT_SECRET")
+    : Deno.env.get("ZOOM_CLIENT_SECRET");
 
   if (!accountId || !clientId || !clientSecret) {
     throw new Error(
-      "Zoom API credentials (ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET) belum dikonfigurasi di Supabase Edge Function Secrets."
+      use1000Account
+        ? "Kredensial Zoom Akun 1000 (ZOOM_1000_ACCOUNT_ID, ZOOM_1000_CLIENT_ID, ZOOM_1000_CLIENT_SECRET) belum dikonfigurasi."
+        : "Zoom API credentials (ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET) belum dikonfigurasi di Supabase Edge Function Secrets."
     );
   }
 
@@ -271,14 +334,19 @@ async function createZoomMeetingViaApi(params: {
   password?: string;
   waitingRoom?: boolean;
   joinBeforeHost?: boolean;
+  use1000Account?: boolean;
 }): Promise<{
   joinUrl: string;
   meetingId: string;
   passcode: string;
   hostKey?: string;
 }> {
-  const token = await getZoomAccessToken();
-  const targetUser = params.zoomUserEmail?.trim() || Deno.env.get("ZOOM_DEFAULT_USER") || "me";
+  const token = await getZoomAccessToken(Boolean(params.use1000Account));
+  const targetUser =
+    params.zoomUserEmail?.trim() ||
+    (params.use1000Account ? Deno.env.get("ZOOM_1000_USER_EMAIL") : undefined) ||
+    Deno.env.get("ZOOM_DEFAULT_USER") ||
+    "me";
   const startTime = normalizeTime(params.waktuMulai);
   const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
   const joinBeforeHost = params.joinBeforeHost ?? true;
@@ -361,9 +429,10 @@ async function updateZoomMeetingViaApi(
     password?: string;
     waitingRoom: boolean;
     joinBeforeHost: boolean;
+    use1000Account?: boolean;
   }
 ): Promise<void> {
-  const token = await getZoomAccessToken();
+  const token = await getZoomAccessToken(Boolean(params.use1000Account));
   const cleanMeetingId = meetingId.replace(/\s+/g, "");
   const startTime = normalizeTime(params.waktuMulai);
   const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
@@ -526,8 +595,13 @@ serve(async (req) => {
         return jsonResponse({ error: "Tanggal dan waktu wajib diisi." }, 400);
       }
       const avail = await computeAvailability(supabaseAdmin, tanggal, waktuMulai, waktuSelesai);
-      const cap = Number(kapasitas) === 1000 ? 1000 : 300;
-      const isAvailable = cap === 1000 ? avail.remaining1000 > 0 : avail.remaining300 > 0;
+      const cap = Number(kapasitas);
+      const isAvailable =
+        cap === 1000
+          ? avail.remaining1000 > 0
+          : cap === 500
+            ? avail.remaining500 > 0
+            : avail.remaining300 > 0;
       return jsonResponse({
         ...avail,
         isAvailable,
@@ -571,15 +645,21 @@ serve(async (req) => {
       }
 
       const capNum = Number(kapasitas);
-      if (capNum !== 300 && capNum !== 1000) {
-        return jsonResponse({ error: "Jumlah kebutuhan peserta harus 300 atau 1000." }, 400);
+      if (capNum !== 300 && capNum !== 500 && capNum !== 1000) {
+        return jsonResponse({ error: "Jumlah kebutuhan peserta harus 300, 500, atau 1000." }, 400);
       }
 
-      // Server-side availability guard (300 = max 2 concurrent, 1000 = max 1)
+      // Server-side availability guard
       const avail = await computeAvailability(supabaseAdmin, tanggal, waktuMulai, waktuSelesai);
       if (capNum === 300 && avail.remaining300 <= 0) {
         return jsonResponse(
-          { error: "Jadwal untuk kapasitas 300 peserta pada jam tersebut sudah penuh (maksimal 2 agenda bersamaan)." },
+          { error: `Jadwal untuk kapasitas 300 peserta pada jam tersebut sudah penuh (maksimal ${avail.limit300} agenda bersamaan).` },
+          409
+        );
+      }
+      if (capNum === 500 && avail.remaining500 <= 0) {
+        return jsonResponse(
+          { error: "Jadwal untuk kapasitas 500 peserta pada jam tersebut sudah penuh (maksimal 1 agenda)." },
           409
         );
       }
@@ -699,6 +779,11 @@ serve(async (req) => {
       let hostKey = manualHostKey?.trim() || zoomAccount?.host_key || Deno.env.get("ZOOM_DEFAULT_HOST_KEY") || "";
 
       if (autoCreateZoom) {
+        const use1000 =
+          reqRow.kapasitas === 1000 &&
+          Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
+          Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
+          Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
         const created = await createZoomMeetingViaApi({
           zoomUserEmail: zoomAccount?.email,
           topic: finalJudul,
@@ -708,6 +793,7 @@ serve(async (req) => {
           password: customPasscode?.trim() || undefined,
           waitingRoom: finalWaitingRoom,
           joinBeforeHost: finalJoinBeforeHost,
+          use1000Account: use1000,
           agenda: `Unit/Satker: ${reqRow.unit_kerja}\nPemohon: ${reqRow.nama_pemohon} (${reqRow.email_pemohon} / ${reqRow.no_hp || '-'})${
             reqRow.catatan_pemohon ? `\nCatatan: ${reqRow.catatan_pemohon}` : ""
           }`,
@@ -911,6 +997,11 @@ serve(async (req) => {
       const finalJenisRapat = jenisRapat?.trim() || reqRow.jenis_rapat || "Peminjaman Zoom";
 
       if (syncZoomApi && finalMeetingId) {
+        const use1000 =
+          reqRow.kapasitas === 1000 &&
+          Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
+          Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
+          Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
         await updateZoomMeetingViaApi(finalMeetingId, {
           topic: finalJudul,
           tanggal: finalTanggal,
@@ -919,6 +1010,7 @@ serve(async (req) => {
           password: finalPasscode || undefined,
           waitingRoom: finalWaitingRoom,
           joinBeforeHost: finalJoinBeforeHost,
+          use1000Account: use1000,
         });
       }
 
@@ -1013,6 +1105,84 @@ serve(async (req) => {
         request: updatedRequest,
         emailSent: emailResult.sent,
         emailError: emailResult.error,
+      });
+    }
+
+    if (action === "syncZoomMeetings") {
+      const [zoomApiMeetings, { data: accounts }, { data: existingMeetings }] = await Promise.all([
+        fetchZoomApiUpcomingMeetings(),
+        supabaseAdmin.from("zoom_accounts").select("id, name, email, kapasitas").eq("is_active", true),
+        supabaseAdmin.from("zoom_meetings").select("meeting_id, tanggal, waktu_mulai"),
+      ]);
+
+      const emailToAccount = new Map<string, { id: string; name: string }>();
+      for (const acc of accounts || []) {
+        if (acc.email) {
+          emailToAccount.set(String(acc.email).toLowerCase().trim(), {
+            id: acc.id,
+            name: acc.name || acc.email,
+          });
+        }
+      }
+
+      const existingKeys = new Set<string>();
+      for (const m of existingMeetings || []) {
+        if (m.meeting_id) {
+          const cleanId = String(m.meeting_id).replace(/\s+/g, "");
+          existingKeys.add(`${cleanId}__${m.tanggal}__${normalizeTime(m.waktu_mulai)}`);
+        }
+      }
+
+      const toInsert: Array<Record<string, unknown>> = [];
+      let skippedCount = 0;
+
+      for (const zm of zoomApiMeetings) {
+        if (Number.isNaN(zm.startMs) || Number.isNaN(zm.endMs)) continue;
+        const tanggal = formatWibDate(zm.startMs);
+        const waktuMulai = formatWibTime(zm.startMs);
+        const waktuSelesai = formatWibTime(zm.endMs);
+        const key = `${zm.meetingId}__${tanggal}__${waktuMulai}`;
+
+        if (existingKeys.has(key)) {
+          skippedCount++;
+          continue;
+        }
+        existingKeys.add(key);
+
+        const matchedAccount = emailToAccount.get(zm.hostEmail);
+        toInsert.push({
+          zoom_account_id: matchedAccount?.id || null,
+          tanggal,
+          waktu_mulai: waktuMulai,
+          waktu_selesai: waktuSelesai,
+          kegiatan: zm.topic || "Zoom Meeting",
+          lokasi: "Zoom Meeting",
+          unit_kerja: matchedAccount?.name || zm.hostEmail,
+          jenis_rapat: "Peminjaman Zoom",
+          status: "Scheduled",
+          zoom_link: zm.joinUrl || null,
+          meeting_id: zm.meetingId,
+          undangan_text: [
+            `Topik: ${zm.topic}`,
+            `Tanggal: ${tanggal}`,
+            `Waktu: ${waktuMulai} - ${waktuSelesai} WIB`,
+            zm.joinUrl ? `Join Zoom Meeting: ${zm.joinUrl}` : null,
+            `Meeting ID: ${zm.meetingId}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        });
+      }
+
+      if (toInsert.length > 0) {
+        const { error: insertErr } = await supabaseAdmin.from("zoom_meetings").insert(toInsert);
+        if (insertErr) throw insertErr;
+      }
+
+      return jsonResponse({
+        importedCount: toInsert.length,
+        skippedCount,
+        totalFetched: zoomApiMeetings.length,
       });
     }
 

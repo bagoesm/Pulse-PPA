@@ -239,6 +239,7 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   // Export/Import Modal States
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isSyncingZoom, setIsSyncingZoom] = useState(false);
   const [exportStartDate, setExportStartDate] = useState('');
   const [exportEndDate, setExportEndDate] = useState('');
 
@@ -249,6 +250,27 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
     const isEditor = zoomEditors.some(e => e.userId === currentUser.id);
     return isDatinOrAdminUser || isEditor;
   }, [currentUser, zoomEditors]);
+
+  const handleSyncFromZoom = async () => {
+    setIsSyncingZoom(true);
+    try {
+      const res = await zoomService.syncZoomMeetings();
+      await fetchData();
+      showNotification?.(
+        'Sinkronisasi Zoom Selesai',
+        `${res.importedCount} jadwal baru ditarik dari akun Zoom 300, 500, & 1000 (${res.skippedCount} sudah ada).`,
+        'success'
+      );
+    } catch (err: any) {
+      showNotification?.(
+        'Gagal Sinkronisasi Zoom',
+        err?.message || 'Terjadi kesalahan saat menarik jadwal dari Zoom.',
+        'error'
+      );
+    } finally {
+      setIsSyncingZoom(false);
+    }
+  };
 
   const handleOpenExportModal = () => {
     const now = new Date();
@@ -997,16 +1019,27 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
         </div>
 
         {isDatinOrAdmin && (
-          <button
-            onClick={() => {
-              setEditingMeeting(null);
-              setIsAddModalOpen(true);
-            }}
-            className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-gov-600 to-gov-700 hover:from-gov-700 hover:to-gov-800 text-white rounded-xl font-bold text-sm shadow-md shadow-gov-600/10 hover:shadow-lg hover:shadow-gov-600/20 transition-all self-start"
-          >
-            <Plus size={16} />
-            Buat Jadwal Pelayanan
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start">
+            <button
+              type="button"
+              onClick={handleSyncFromZoom}
+              disabled={isSyncingZoom}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-700 border border-slate-300 rounded-xl font-bold text-sm shadow-sm transition-all"
+            >
+              <RefreshCw size={16} className={isSyncingZoom ? 'animate-spin' : ''} />
+              {isSyncingZoom ? 'Menyinkronkan...' : 'Sinkron dari Zoom'}
+            </button>
+            <button
+              onClick={() => {
+                setEditingMeeting(null);
+                setIsAddModalOpen(true);
+              }}
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-gov-600 to-gov-700 hover:from-gov-700 hover:to-gov-800 text-white rounded-xl font-bold text-sm shadow-md shadow-gov-600/10 hover:shadow-lg hover:shadow-gov-600/20 transition-all"
+            >
+              <Plus size={16} />
+              Buat Jadwal Pelayanan
+            </button>
+          </div>
         )}
       </div>
 

@@ -1020,7 +1020,7 @@ export interface ZoomRequest {
   emailPemohon: string;
   noHp: string;
   unitKerja: string;
-  kapasitas: 300 | 1000;
+  kapasitas: 300 | 500 | 1000;
   catatanPemohon?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
   catatanEditor?: string;

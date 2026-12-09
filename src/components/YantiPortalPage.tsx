@@ -17,7 +17,7 @@ export const YantiPortalPage: React.FC = () => {
   const [noHp, setNoHp] = useState('');
   const [unitKerjaType, setUnitKerjaType] = useState<'Internal' | 'Eksternal'>('Internal');
   const [unitKerja, setUnitKerja] = useState('');
-  const [kapasitas, setKapasitas] = useState<300 | 1000>(300);
+  const [kapasitas, setKapasitas] = useState<300 | 500 | 1000>(300);
   const [jenisRapat, setJenisRapat] = useState<'Peminjaman Zoom' | 'Pendampingan Zoom'>('Peminjaman Zoom');
   const [catatanPemohon, setCatatanPemohon] = useState('');
 
@@ -31,11 +31,14 @@ export const YantiPortalPage: React.FC = () => {
   const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
   const [availability, setAvailability] = useState<{
     remaining300: number;
+    remaining500: number;
     remaining1000: number;
     limit300: number;
+    limit500: number;
     limit1000: number;
     isAvailable: boolean;
     conflicts300: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
+    conflicts500: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
     conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
   } | null>(null);
 
@@ -476,11 +479,25 @@ export const YantiPortalPage: React.FC = () => {
               <label className="block text-sm font-semibold text-slate-700 mb-2">
                 Jumlah Kebutuhan Peserta <span className="text-rose-500">*</span>
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                {([300, 1000] as const).map((cap) => {
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {([300, 500, 1000] as const).map((cap) => {
                   const selected = kapasitas === cap;
-                  const rem = availability ? (cap === 300 ? availability.remaining300 : availability.remaining1000) : null;
-                  const lim = cap === 300 ? 2 : 1;
+                  const rem = availability
+                    ? cap === 300
+                      ? availability.remaining300
+                      : cap === 500
+                        ? availability.remaining500
+                        : availability.remaining1000
+                    : null;
+                  const lim = availability
+                    ? cap === 300
+                      ? availability.limit300
+                      : cap === 500
+                        ? availability.limit500
+                        : availability.limit1000
+                    : cap === 300
+                      ? 8
+                      : 1;
                   return (
                     <button
                       key={cap}
@@ -530,7 +547,7 @@ export const YantiPortalPage: React.FC = () => {
                           Jadwal tersedia untuk kapasitas {kapasitas} peserta!
                         </div>
                         <div className="text-emerald-700 mt-0.5">
-                          Akun 300: {availability.remaining300}/2 slot tersisa &bull; Akun 1000: {availability.remaining1000}/1 slot tersisa pada jam {waktuMulai} - {waktuSelesai} WIB.
+                          300: {availability.remaining300}/{availability.limit300} slot &bull; 500: {availability.remaining500}/{availability.limit500} slot &bull; 1000: {availability.remaining1000}/{availability.limit1000} slot pada jam {waktuMulai} - {waktuSelesai} WIB.
                         </div>
                       </div>
                     </div>
@@ -542,7 +559,12 @@ export const YantiPortalPage: React.FC = () => {
                           Jadwal penuh untuk kapasitas {kapasitas} peserta pada jam {waktuMulai} - {waktuSelesai} WIB.
                         </div>
                         <div className="mt-1">
-                          {(kapasitas === 1000 ? availability.conflicts1000 : availability.conflicts300).map((c, idx) => (
+                          {(kapasitas === 1000
+                            ? availability.conflicts1000
+                            : kapasitas === 500
+                              ? availability.conflicts500
+                              : availability.conflicts300
+                          ).map((c, idx) => (
                             <span key={idx} className="inline-block mr-2 mb-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">
                               {c.waktuMulai}-{c.waktuSelesai} ({c.source})
                             </span>

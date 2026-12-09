@@ -614,6 +614,21 @@ export class ZoomService {
     };
   }
 
+  async syncZoomMeetings(): Promise<{ importedCount: number; skippedCount: number; totalFetched: number }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: {
+        action: 'syncZoomMeetings',
+      },
+    });
+    if (error) throw new Error(error.message || 'Gagal menyinkronkan jadwal dari Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return {
+      importedCount: Number(data?.importedCount ?? 0),
+      skippedCount: Number(data?.skippedCount ?? 0),
+      totalFetched: Number(data?.totalFetched ?? 0),
+    };
+  }
+
   private mapRequestFromDB(row: any): ZoomRequest {
     return {
       id: row.id,
@@ -625,7 +640,7 @@ export class ZoomService {
       emailPemohon: row.email_pemohon,
       noHp: row.no_hp || '',
       unitKerja: row.unit_kerja,
-      kapasitas: row.kapasitas === 1000 ? 1000 : 300,
+      kapasitas: row.kapasitas === 1000 ? 1000 : row.kapasitas === 500 ? 500 : 300,
       catatanPemohon: row.catatan_pemohon || undefined,
       status: row.status,
       catatanEditor: row.catatan_editor || undefined,
