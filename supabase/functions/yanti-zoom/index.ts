@@ -423,24 +423,18 @@ async function updateZoomMeetingViaApi(
   meetingId: string,
   params: {
     topic: string;
-    tanggal: string;
-    waktuMulai: string;
-    waktuSelesai: string;
+    tanggal?: string;
+    waktuMulai?: string;
+    waktuSelesai?: string;
     password?: string;
     waitingRoom: boolean;
     joinBeforeHost: boolean;
     use1000Account?: boolean;
   }
 ): Promise<void> {
-  const token = await getZoomAccessToken(Boolean(params.use1000Account));
   const cleanMeetingId = meetingId.replace(/\s+/g, "");
-  const startTime = normalizeTime(params.waktuMulai);
-  const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
-
   const patchPayload: Record<string, unknown> = {
     topic: params.topic,
-    start_time: `${params.tanggal}T${startTime}:00`,
-    duration,
     timezone: "Asia/Jakarta",
     settings: {
       waiting_room: params.waitingRoom,
@@ -449,21 +443,43 @@ async function updateZoomMeetingViaApi(
     },
   };
 
+  if (params.tanggal && params.waktuMulai && params.waktuSelesai) {
+    const startTime = normalizeTime(params.waktuMulai);
+    const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
+    patchPayload.start_time = `${params.tanggal}T${startTime}:00`;
+    patchPayload.duration = duration;
+  }
+
   if (params.password && params.password.trim()) {
     patchPayload.password = params.password.trim();
   }
 
-  const res = await fetch(
-    `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
-    {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(patchPayload),
-    }
-  );
+  const tryPatch = async (use1000: boolean) => {
+    const token = await getZoomAccessToken(use1000);
+    return fetch(
+      `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(patchPayload),
+      }
+    );
+  };
+
+  const primaryUse1000 = Boolean(params.use1000Account);
+  let res = await tryPatch(primaryUse1000);
+
+  const has1000 =
+    Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
+    Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
+    Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
+
+  if (res.status === 404 && has1000) {
+    res = await tryPatch(!primaryUse1000);
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -483,14 +499,25 @@ async function getZoomMeetingDetailsViaApi(
   startTime?: string;
   duration?: number;
 }> {
-  const token = await getZoomAccessToken(use1000Account);
   const cleanMeetingId = meetingId.replace(/\s+/g, "");
-  const res = await fetch(
-    `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
-    {
-      headers: { Authorization: `Bearer ${token}` },
-    }
-  );
+  const tryGet = async (use1000: boolean) => {
+    const token = await getZoomAccessToken(use1000);
+    return fetch(
+      `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+  };
+
+  let res = await tryGet(use1000Account);
+  const has1000 =
+    Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
+    Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
+    Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
+
+  if (res.status === 404 && has1000) {
+    res = await tryGet(!use1000Account);
+  }
+
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Gagal menarik setting Zoom Meeting (${res.status}): ${errText}`);
@@ -1327,15 +1354,27 @@ serve(async (req) => {
         Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
         Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
 
-      const token = await getZoomAccessToken(use1000);
       const cleanMeetingId = meetingId.replace(/\s+/g, "");
-      const res = await fetch(
-        `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const tryDelete = async (u1000: boolean) => {
+        const token = await getZoomAccessToken(u1000);
+        return fetch(
+          `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+      };
+
+      let res = await tryDelete(use1000);
+      const has1000 =
+        Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
+        Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
+        Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
+
+      if (res.status === 404 && has1000) {
+        res = await tryDelete(!use1000);
+      }
 
       // 204 = deleted, 404 = already deleted on Zoom
       if (!res.ok && res.status !== 404) {

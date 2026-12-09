@@ -533,6 +533,26 @@ export class ZoomService {
     }
   }
 
+  private async invokeYantiZoom(action: string, payload?: unknown, fallbackMsg = 'Gagal memproses permintaan Zoom.'): Promise<any> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: payload !== undefined ? { action, payload } : { action },
+    });
+    if (error) {
+      let detail = error.message || fallbackMsg;
+      try {
+        if (error.context && typeof error.context.json === 'function') {
+          const body = await error.context.json();
+          if (body?.error) detail = body.error;
+        }
+      } catch {
+        // ignore JSON parse error
+      }
+      throw new Error(detail);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
   async approveRequest(payload: {
     requestId: string;
     zoomAccountId?: string;
@@ -548,14 +568,7 @@ export class ZoomService {
     customPasscode?: string;
     jenisRapat?: string;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: {
-        action: 'approveRequest',
-        payload,
-      },
-    });
-    if (error) throw new Error(error.message || 'Gagal menyetujui permintaan Zoom.');
-    if (data?.error) throw new Error(data.error);
+    const data = await this.invokeYantiZoom('approveRequest', payload, 'Gagal menyetujui permintaan Zoom.');
     return {
       request: this.mapRequestFromDB(data.request),
       emailSent: Boolean(data.emailSent),
@@ -567,14 +580,7 @@ export class ZoomService {
     requestId: string;
     catatanEditor?: string;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: {
-        action: 'rejectRequest',
-        payload,
-      },
-    });
-    if (error) throw new Error(error.message || 'Gagal menolak permintaan Zoom.');
-    if (data?.error) throw new Error(data.error);
+    const data = await this.invokeYantiZoom('rejectRequest', payload, 'Gagal menolak permintaan Zoom.');
     return {
       request: this.mapRequestFromDB(data.request),
       emailSent: Boolean(data.emailSent),
@@ -599,14 +605,7 @@ export class ZoomService {
     syncZoomApi?: boolean;
     resendEmail?: boolean;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: {
-        action: 'updateApprovedRequest',
-        payload,
-      },
-    });
-    if (error) throw new Error(error.message || 'Gagal memperbarui meeting Zoom.');
-    if (data?.error) throw new Error(data.error);
+    const data = await this.invokeYantiZoom('updateApprovedRequest', payload, 'Gagal memperbarui meeting Zoom.');
     return {
       request: this.mapRequestFromDB(data.request),
       emailSent: Boolean(data.emailSent),
@@ -621,13 +620,7 @@ export class ZoomService {
     skippedCount: number;
     totalFetched: number;
   }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: {
-        action: 'syncZoomMeetings',
-      },
-    });
-    if (error) throw new Error(error.message || 'Gagal menyinkronkan jadwal dari Zoom.');
-    if (data?.error) throw new Error(data.error);
+    const data = await this.invokeYantiZoom('syncZoomMeetings', undefined, 'Gagal menyinkronkan jadwal dari Zoom.');
     return {
       importedCount: Number(data?.importedCount ?? 0),
       updatedCount: Number(data?.updatedCount ?? 0),
@@ -641,11 +634,7 @@ export class ZoomService {
     meetingId: string;
     zoomAccountId?: string | null;
   }): Promise<void> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: { action: 'deleteDirectZoomMeeting', payload },
-    });
-    if (error) throw new Error(error.message || 'Gagal menghapus meeting di Zoom.');
-    if (data?.error) throw new Error(data.error);
+    await this.invokeYantiZoom('deleteDirectZoomMeeting', payload, 'Gagal menghapus meeting di Zoom.');
   }
 
   async checkAvailability(payload: {
@@ -665,12 +654,7 @@ export class ZoomService {
     conflicts500: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
     conflicts1000: Array<{ waktuMulai: string; waktuSelesai: string; source: string }>;
   }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: { action: 'checkAvailability', payload },
-    });
-    if (error) throw new Error(error.message || 'Gagal mengecek ketersediaan jadwal.');
-    if (data?.error) throw new Error(data.error);
-    return data;
+    return await this.invokeYantiZoom('checkAvailability', payload, 'Gagal mengecek ketersediaan jadwal.');
   }
 
   async createDirectZoomMeeting(payload: {
@@ -683,12 +667,7 @@ export class ZoomService {
     waitingRoom: boolean;
     joinBeforeHost: boolean;
   }): Promise<{ joinUrl: string; meetingId: string; passcode: string; hostKey: string }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: { action: 'createDirectZoomMeeting', payload },
-    });
-    if (error) throw new Error(error.message || 'Gagal membuat meeting di Zoom.');
-    if (data?.error) throw new Error(data.error);
-    return data;
+    return await this.invokeYantiZoom('createDirectZoomMeeting', payload, 'Gagal membuat meeting di Zoom.');
   }
 
   async updateDirectZoomMeeting(payload: {
@@ -702,11 +681,7 @@ export class ZoomService {
     waitingRoom: boolean;
     joinBeforeHost: boolean;
   }): Promise<void> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: { action: 'updateDirectZoomMeeting', payload },
-    });
-    if (error) throw new Error(error.message || 'Gagal memperbarui meeting di Zoom.');
-    if (data?.error) throw new Error(data.error);
+    await this.invokeYantiZoom('updateDirectZoomMeeting', payload, 'Gagal memperbarui meeting di Zoom.');
   }
 
   async getZoomMeetingSettings(payload: {
@@ -719,12 +694,7 @@ export class ZoomService {
     waitingRoom: boolean;
     joinBeforeHost: boolean;
   }> {
-    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
-      body: { action: 'getZoomMeetingSettings', payload },
-    });
-    if (error) throw new Error(error.message || 'Gagal menarik setting dari Zoom.');
-    if (data?.error) throw new Error(data.error);
-    return data;
+    return await this.invokeYantiZoom('getZoomMeetingSettings', payload, 'Gagal menarik setting dari Zoom.');
   }
 
   private mapRequestFromDB(row: any): ZoomRequest {
