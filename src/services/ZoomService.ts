@@ -542,6 +542,10 @@ export class ZoomService {
     manualMeetingId?: string;
     manualPasscode?: string;
     manualHostKey?: string;
+    judul?: string;
+    waitingRoom?: boolean;
+    joinBeforeHost?: boolean;
+    customPasscode?: string;
   }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
     const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
       body: {
@@ -577,6 +581,37 @@ export class ZoomService {
     };
   }
 
+  async updateApprovedRequest(payload: {
+    requestId: string;
+    judul?: string;
+    tanggal?: string;
+    waktuMulai?: string;
+    waktuSelesai?: string;
+    passcode?: string;
+    waitingRoom?: boolean;
+    joinBeforeHost?: boolean;
+    hostKey?: string;
+    zoomLink?: string;
+    meetingId?: string;
+    catatanEditor?: string;
+    syncZoomApi?: boolean;
+    resendEmail?: boolean;
+  }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: {
+        action: 'updateApprovedRequest',
+        payload,
+      },
+    });
+    if (error) throw new Error(error.message || 'Gagal memperbarui meeting Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return {
+      request: this.mapRequestFromDB(data.request),
+      emailSent: Boolean(data.emailSent),
+      emailError: data.emailError,
+    };
+  }
+
   private mapRequestFromDB(row: any): ZoomRequest {
     return {
       id: row.id,
@@ -600,6 +635,8 @@ export class ZoomService {
       meetingId: row.meeting_id || undefined,
       passcode: row.passcode || undefined,
       hostKey: row.host_key || undefined,
+      waitingRoom: row.waiting_room ?? false,
+      joinBeforeHost: row.join_before_host ?? true,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       zoomAccount: row.zoom_accounts ? this.mapAccountFromDB(row.zoom_accounts) : undefined,

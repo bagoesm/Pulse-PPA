@@ -1032,6 +1032,8 @@ export interface ZoomRequest {
   meetingId?: string;
   passcode?: string;
   hostKey?: string;
+  waitingRoom?: boolean;
+  joinBeforeHost?: boolean;
   createdAt: string;
   updatedAt: string;
   zoomAccount?: ZoomAccount;

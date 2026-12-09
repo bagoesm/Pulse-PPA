@@ -69,6 +69,9 @@ async function createZoomMeetingViaApi(params: {
   waktuMulai: string;
   waktuSelesai: string;
   agenda?: string;
+  password?: string;
+  waitingRoom?: boolean;
+  joinBeforeHost?: boolean;
 }): Promise<{
   joinUrl: string;
   meetingId: string;
@@ -79,6 +82,29 @@ async function createZoomMeetingViaApi(params: {
   const targetUser = params.zoomUserEmail?.trim() || Deno.env.get("ZOOM_DEFAULT_USER") || "me";
   const startTime = normalizeTime(params.waktuMulai);
   const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
+  const joinBeforeHost = params.joinBeforeHost ?? true;
+  const waitingRoom = params.waitingRoom ?? false;
+
+  const meetingPayload: Record<string, unknown> = {
+    topic: params.topic,
+    type: 2, // Scheduled meeting
+    start_time: `${params.tanggal}T${startTime}:00`,
+    duration,
+    timezone: "Asia/Jakarta",
+    agenda: params.agenda || "",
+    settings: {
+      host_video: true,
+      participant_video: true,
+      join_before_host: joinBeforeHost,
+      jbh_time: 0,
+      waiting_room: waitingRoom,
+      mute_upon_entry: true,
+    },
+  };
+
+  if (params.password && params.password.trim()) {
+    meetingPayload.password = params.password.trim();
+  }
 
   const createRes = await fetch(
     `https://api.zoom.us/v2/users/${encodeURIComponent(targetUser)}/meetings`,
@@ -88,22 +114,7 @@ async function createZoomMeetingViaApi(params: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        topic: params.topic,
-        type: 2, // Scheduled meeting
-        start_time: `${params.tanggal}T${startTime}:00`,
-        duration,
-        timezone: "Asia/Jakarta",
-        agenda: params.agenda || "",
-        settings: {
-          host_video: true,
-          participant_video: true,
-          join_before_host: true,
-          jbh_time: 0,
-          waiting_room: false,
-          mute_upon_entry: true,
-        },
-      }),
+      body: JSON.stringify(meetingPayload),
     }
   );
 
@@ -139,6 +150,57 @@ async function createZoomMeetingViaApi(params: {
     passcode: meetingData.password || "",
     hostKey,
   };
+}
+
+async function updateZoomMeetingViaApi(
+  meetingId: string,
+  params: {
+    topic: string;
+    tanggal: string;
+    waktuMulai: string;
+    waktuSelesai: string;
+    password?: string;
+    waitingRoom: boolean;
+    joinBeforeHost: boolean;
+  }
+): Promise<void> {
+  const token = await getZoomAccessToken();
+  const cleanMeetingId = meetingId.replace(/\s+/g, "");
+  const startTime = normalizeTime(params.waktuMulai);
+  const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
+
+  const patchPayload: Record<string, unknown> = {
+    topic: params.topic,
+    start_time: `${params.tanggal}T${startTime}:00`,
+    duration,
+    timezone: "Asia/Jakarta",
+    settings: {
+      waiting_room: params.waitingRoom,
+      join_before_host: params.joinBeforeHost,
+      jbh_time: 0,
+    },
+  };
+
+  if (params.password && params.password.trim()) {
+    patchPayload.password = params.password.trim();
+  }
+
+  const res = await fetch(
+    `https://api.zoom.us/v2/meetings/${encodeURIComponent(cleanMeetingId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(patchPayload),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal memperbarui Zoom Meeting via API (${res.status}): ${errText}`);
+  }
 }
 
 async function sendEmailViaGoogleScript(payload: Record<string, unknown>): Promise<{ sent: boolean; error?: string }> {
@@ -358,6 +420,10 @@ serve(async (req) => {
         manualMeetingId,
         manualPasscode,
         manualHostKey,
+        judul,
+        waitingRoom,
+        joinBeforeHost,
+        customPasscode,
       } = payload || {};
 
       if (!requestId) {
@@ -384,18 +450,25 @@ serve(async (req) => {
         zoomAccount = accData;
       }
 
+      const finalJudul = judul?.trim() || reqRow.judul;
+      const finalWaitingRoom = typeof waitingRoom === "boolean" ? waitingRoom : false;
+      const finalJoinBeforeHost = typeof joinBeforeHost === "boolean" ? joinBeforeHost : true;
+
       let zoomLink = manualZoomLink?.trim() || "";
       let meetingId = manualMeetingId?.trim() || "";
-      let passcode = manualPasscode?.trim() || "";
+      let passcode = manualPasscode?.trim() || customPasscode?.trim() || "";
       let hostKey = manualHostKey?.trim() || zoomAccount?.host_key || Deno.env.get("ZOOM_DEFAULT_HOST_KEY") || "";
 
       if (autoCreateZoom) {
         const created = await createZoomMeetingViaApi({
           zoomUserEmail: zoomAccount?.email,
-          topic: reqRow.judul,
+          topic: finalJudul,
           tanggal: reqRow.tanggal,
           waktuMulai: reqRow.waktu_mulai,
           waktuSelesai: reqRow.waktu_selesai,
+          password: customPasscode?.trim() || undefined,
+          waitingRoom: finalWaitingRoom,
+          joinBeforeHost: finalJoinBeforeHost,
           agenda: `Unit/Satker: ${reqRow.unit_kerja}\nPemohon: ${reqRow.nama_pemohon} (${reqRow.email_pemohon} / ${reqRow.no_hp || '-'})${
             reqRow.catatan_pemohon ? `\nCatatan: ${reqRow.catatan_pemohon}` : ""
           }`,
@@ -416,7 +489,7 @@ serve(async (req) => {
       }
 
       const undanganText = [
-        `Topik: ${reqRow.judul}`,
+        `Topik: ${finalJudul}`,
         `Tanggal: ${reqRow.tanggal}`,
         `Waktu: ${reqRow.waktu_mulai} - ${reqRow.waktu_selesai} WIB`,
         `Join Zoom Meeting: ${zoomLink}`,
@@ -435,7 +508,7 @@ serve(async (req) => {
           tanggal: reqRow.tanggal,
           waktu_mulai: reqRow.waktu_mulai,
           waktu_selesai: reqRow.waktu_selesai,
-          kegiatan: reqRow.judul,
+          kegiatan: finalJudul,
           lokasi: "Zoom Meeting",
           unit_kerja: reqRow.unit_kerja,
           jenis_rapat: "Rapat Koordinasi",
@@ -455,6 +528,7 @@ serve(async (req) => {
       const { data: updatedRequest, error: updateErr } = await supabaseAdmin
         .from("zoom_requests")
         .update({
+          judul: finalJudul,
           status: "Approved",
           catatan_editor: catatanEditor?.trim() || null,
           reviewed_by: authResult.userId,
@@ -465,6 +539,8 @@ serve(async (req) => {
           meeting_id: meetingId || null,
           passcode: passcode || null,
           host_key: hostKey || null,
+          waiting_room: finalWaitingRoom,
+          join_before_host: finalJoinBeforeHost,
           updated_at: new Date().toISOString(),
         })
         .eq("id", requestId)
@@ -540,6 +616,154 @@ serve(async (req) => {
         kapasitas: updatedRequest.kapasitas,
         catatanEditor: catatanEditor?.trim() || "-",
       });
+
+      return jsonResponse({
+        request: updatedRequest,
+        emailSent: emailResult.sent,
+        emailError: emailResult.error,
+      });
+    }
+
+    if (action === "updateApprovedRequest") {
+      const {
+        requestId,
+        judul,
+        tanggal,
+        waktuMulai,
+        waktuSelesai,
+        passcode,
+        waitingRoom,
+        joinBeforeHost,
+        hostKey,
+        zoomLink,
+        meetingId,
+        catatanEditor,
+        syncZoomApi,
+        resendEmail,
+      } = payload || {};
+
+      if (!requestId) {
+        return jsonResponse({ error: "requestId wajib diisi." }, 400);
+      }
+
+      const { data: reqRow, error: reqErr } = await supabaseAdmin
+        .from("zoom_requests")
+        .select("*")
+        .eq("id", requestId)
+        .single();
+
+      if (reqErr || !reqRow) {
+        return jsonResponse({ error: "Permintaan Zoom tidak ditemukan." }, 404);
+      }
+
+      const finalJudul = judul?.trim() || reqRow.judul;
+      const finalTanggal = tanggal || reqRow.tanggal;
+      const finalMulai = waktuMulai ? normalizeTime(waktuMulai) : reqRow.waktu_mulai;
+      const finalSelesai = waktuSelesai ? normalizeTime(waktuSelesai) : reqRow.waktu_selesai;
+      const finalPasscode = passcode !== undefined ? passcode.trim() : (reqRow.passcode || "");
+      const finalWaitingRoom = typeof waitingRoom === "boolean" ? waitingRoom : Boolean(reqRow.waiting_room);
+      const finalJoinBeforeHost = typeof joinBeforeHost === "boolean" ? joinBeforeHost : (reqRow.join_before_host ?? true);
+      const finalHostKey = hostKey !== undefined ? hostKey.trim() : (reqRow.host_key || "");
+      const finalZoomLink = zoomLink?.trim() || reqRow.zoom_link || "";
+      const finalMeetingId = meetingId !== undefined ? meetingId.trim() : (reqRow.meeting_id || "");
+      const finalCatatan = catatanEditor !== undefined ? catatanEditor.trim() : (reqRow.catatan_editor || "");
+
+      if (syncZoomApi && finalMeetingId) {
+        await updateZoomMeetingViaApi(finalMeetingId, {
+          topic: finalJudul,
+          tanggal: finalTanggal,
+          waktuMulai: finalMulai,
+          waktuSelesai: finalSelesai,
+          password: finalPasscode || undefined,
+          waitingRoom: finalWaitingRoom,
+          joinBeforeHost: finalJoinBeforeHost,
+        });
+      }
+
+      const undanganText = [
+        `Topik: ${finalJudul}`,
+        `Tanggal: ${finalTanggal}`,
+        `Waktu: ${finalMulai} - ${finalSelesai} WIB`,
+        finalZoomLink ? `Join Zoom Meeting: ${finalZoomLink}` : null,
+        finalMeetingId ? `Meeting ID: ${finalMeetingId}` : null,
+        finalPasscode ? `Passcode: ${finalPasscode}` : null,
+        finalHostKey ? `Host Key (Claim Host): ${finalHostKey}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      if (reqRow.zoom_meeting_id) {
+        await supabaseAdmin
+          .from("zoom_meetings")
+          .update({
+            kegiatan: finalJudul,
+            tanggal: finalTanggal,
+            waktu_mulai: finalMulai,
+            waktu_selesai: finalSelesai,
+            zoom_link: finalZoomLink || null,
+            meeting_id: finalMeetingId || null,
+            passcode: finalPasscode || null,
+            undangan_text: undanganText,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", reqRow.zoom_meeting_id);
+      }
+
+      const { data: updatedRequest, error: updateErr } = await supabaseAdmin
+        .from("zoom_requests")
+        .update({
+          judul: finalJudul,
+          tanggal: finalTanggal,
+          waktu_mulai: finalMulai,
+          waktu_selesai: finalSelesai,
+          zoom_link: finalZoomLink || null,
+          meeting_id: finalMeetingId || null,
+          passcode: finalPasscode || null,
+          host_key: finalHostKey || null,
+          waiting_room: finalWaitingRoom,
+          join_before_host: finalJoinBeforeHost,
+          catatan_editor: finalCatatan || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", requestId)
+        .select("*")
+        .single();
+
+      if (updateErr) {
+        throw updateErr;
+      }
+
+      let emailResult: { sent: boolean; error?: string } = { sent: false };
+      if (resendEmail) {
+        let zoomAccountName = "Zoom Pro KPPPA";
+        if (updatedRequest.zoom_account_id) {
+          const { data: accData } = await supabaseAdmin
+            .from("zoom_accounts")
+            .select("name")
+            .eq("id", updatedRequest.zoom_account_id)
+            .maybeSingle();
+          if (accData?.name) zoomAccountName = accData.name;
+        }
+        emailResult = await sendEmailViaGoogleScript({
+          type: "approved",
+          requestId: updatedRequest.id,
+          judul: updatedRequest.judul,
+          tanggal: updatedRequest.tanggal,
+          waktuMulai: updatedRequest.waktu_mulai,
+          waktuSelesai: updatedRequest.waktu_selesai,
+          namaPemohon: updatedRequest.nama_pemohon,
+          emailPemohon: updatedRequest.email_pemohon,
+          noHp: updatedRequest.no_hp || "-",
+          unitKerja: updatedRequest.unit_kerja,
+          kapasitas: updatedRequest.kapasitas,
+          zoomAccountName,
+          zoomLink: finalZoomLink,
+          meetingId: finalMeetingId || "-",
+          passcode: finalPasscode || "-",
+          hostKey: finalHostKey || "-",
+          catatanEditor: finalCatatan || "-",
+        });
+      }
 
       return jsonResponse({
         request: updatedRequest,
