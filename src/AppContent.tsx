@@ -75,6 +75,7 @@ const WfaLaporanPage = lazy(() => import('./components/WfaLaporanPage').then(mod
 const AttendancePage = lazy(() => import('./components/AttendancePage').then(module => ({ default: module.AttendancePage })));
 const UserAttendancePage = lazy(() => import('./components/UserAttendancePage').then(module => ({ default: module.UserAttendancePage })));
 const PublicDeviceForm = lazy(() => import('./components/PublicDeviceForm'));
+const YantiPortalPage = lazy(() => import('./components/YantiPortalPage'));
 const ChatPage = lazy(() => import('./components/ChatPage'));
 const SuratDisposisiDashboard = lazy(() => import('./components/SuratDisposisiDashboard'));
 const ScrumBoard = lazy(() => import('./components/ScrumBoard'));
@@ -849,6 +850,22 @@ const AppContent: React.FC = () => {
   // - useMiscHandlers: Christmas + announcements + data inventory + status
 
   // meetingsAsTasks, allTasksWithMeetings, and filteredTasks now come from DataContext
+
+  const isPublicYanti = window.location.pathname === '/yanti' || window.location.pathname === '/yanti/';
+  if (isPublicYanti) {
+    return (
+      <Suspense fallback={
+        <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="animate-spin text-blue-600" size={40} />
+            <span className="text-sm text-slate-500">Memuat layanan YANTI...</span>
+          </div>
+        </div>
+      }>
+        <YantiPortalPage />
+      </Suspense>
+    );
+  }
 
   const isPublicAttendance = window.location.pathname === '/hadir';
   if (isPublicAttendance) {

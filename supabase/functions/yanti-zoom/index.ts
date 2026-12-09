@@ -1,0 +1,557 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const ADMIN_NOTIFICATION_EMAIL = "h3iryans@gmail.com";
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function normalizeTime(t: string): string {
+  // Accept "HH:MM" or "HH:MM:SS" -> return "HH:MM"
+  const parts = (t || "").trim().split(":");
+  if (parts.length >= 2) {
+    return `${parts[0].padStart(2, "0")}:${parts[1].padStart(2, "0")}`;
+  }
+  return "09:00";
+}
+
+function computeDurationMinutes(start: string, end: string): number {
+  const [sh, sm] = normalizeTime(start).split(":").map(Number);
+  const [eh, em] = normalizeTime(end).split(":").map(Number);
+  const diff = (eh * 60 + em) - (sh * 60 + sm);
+  return diff >= 15 ? diff : 60;
+}
+
+async function getZoomAccessToken(): Promise<string> {
+  const accountId = Deno.env.get("ZOOM_ACCOUNT_ID");
+  const clientId = Deno.env.get("ZOOM_CLIENT_ID");
+  const clientSecret = Deno.env.get("ZOOM_CLIENT_SECRET");
+
+  if (!accountId || !clientId || !clientSecret) {
+    throw new Error(
+      "Zoom API credentials (ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET) belum dikonfigurasi di Supabase Edge Function Secrets."
+    );
+  }
+
+  const basicAuth = btoa(`${clientId}:${clientSecret}`);
+  const res = await fetch(
+    `https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(accountId)}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+      },
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal mendapatkan token Zoom OAuth (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json();
+  return data.access_token;
+}
+
+async function createZoomMeetingViaApi(params: {
+  zoomUserEmail?: string;
+  topic: string;
+  tanggal: string;
+  waktuMulai: string;
+  waktuSelesai: string;
+  agenda?: string;
+}): Promise<{
+  joinUrl: string;
+  meetingId: string;
+  passcode: string;
+  hostKey?: string;
+}> {
+  const token = await getZoomAccessToken();
+  const targetUser = params.zoomUserEmail?.trim() || Deno.env.get("ZOOM_DEFAULT_USER") || "me";
+  const startTime = normalizeTime(params.waktuMulai);
+  const duration = computeDurationMinutes(params.waktuMulai, params.waktuSelesai);
+
+  const createRes = await fetch(
+    `https://api.zoom.us/v2/users/${encodeURIComponent(targetUser)}/meetings`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        topic: params.topic,
+        type: 2, // Scheduled meeting
+        start_time: `${params.tanggal}T${startTime}:00`,
+        duration,
+        timezone: "Asia/Jakarta",
+        agenda: params.agenda || "",
+        settings: {
+          host_video: true,
+          participant_video: true,
+          join_before_host: true,
+          jbh_time: 0,
+          waiting_room: false,
+          mute_upon_entry: true,
+        },
+      }),
+    }
+  );
+
+  if (!createRes.ok) {
+    const errText = await createRes.text();
+    throw new Error(`Gagal membuat Zoom Meeting via API (${createRes.status}): ${errText}`);
+  }
+
+  const meetingData = await createRes.json();
+
+  // Try fetching user's host_key for Claim Host instructions
+  let hostKey: string | undefined;
+  try {
+    const userRes = await fetch(
+      `https://api.zoom.us/v2/users/${encodeURIComponent(targetUser)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (userRes.ok) {
+      const userData = await userRes.json();
+      if (userData.host_key) {
+        hostKey = String(userData.host_key);
+      }
+    }
+  } catch (err) {
+    console.warn("Could not fetch Zoom host_key:", err);
+  }
+
+  return {
+    joinUrl: meetingData.join_url,
+    meetingId: String(meetingData.id),
+    passcode: meetingData.password || "",
+    hostKey,
+  };
+}
+
+async function sendEmailViaGoogleScript(payload: Record<string, unknown>): Promise<{ sent: boolean; error?: string }> {
+  const scriptUrl = Deno.env.get("GOOGLE_SCRIPT_EMAIL_URL");
+  const scriptSecret = Deno.env.get("GOOGLE_SCRIPT_SECRET") || "";
+
+  if (!scriptUrl) {
+    console.warn("GOOGLE_SCRIPT_EMAIL_URL is not configured; skipping email dispatch.");
+    return { sent: false, error: "GOOGLE_SCRIPT_EMAIL_URL belum dikonfigurasi." };
+  }
+
+  try {
+    const res = await fetch(scriptUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secret: scriptSecret,
+        adminEmail: ADMIN_NOTIFICATION_EMAIL,
+        ...payload,
+      }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      return { sent: false, error: `Google Script error (${res.status}): ${text}` };
+    }
+
+    const data = await res.json().catch(() => ({ ok: true }));
+    if (data && data.ok === false) {
+      return { sent: false, error: data.error || "Google Script returned ok=false" };
+    }
+    return { sent: true };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("Failed to call Google Apps Script:", msg);
+    return { sent: false, error: msg };
+  }
+}
+
+async function verifyZoomEditor(
+  req: Request,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<{ userId: string } | Response> {
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) {
+    return jsonResponse({ error: "Missing Authorization header" }, 401);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const authClient = createClient(supabaseUrl, supabaseAnonKey);
+
+  const token = authHeader.replace(/^Bearer\s+/i, "");
+  const { data: { user }, error: authError } = await authClient.auth.getUser(token);
+
+  if (authError || !user) {
+    return jsonResponse({ error: "Unauthorized: Token tidak valid." }, 401);
+  }
+
+  const [{ data: profile }, { data: editorRow }] = await Promise.all([
+    supabaseAdmin.from("profiles").select("role, divisi").eq("id", user.id).maybeSingle(),
+    supabaseAdmin.from("zoom_editors").select("id").eq("user_id", user.id).maybeSingle(),
+  ]);
+
+  const isAdminOrDatin =
+    profile &&
+    (profile.role === "Super Admin" ||
+      profile.role === "Atasan" ||
+      (profile.divisi || "").toLowerCase().includes("datin"));
+
+  if (!isAdminOrDatin && !editorRow) {
+    return jsonResponse({ error: "Forbidden: Anda bukan editor Pelayanan Zoom." }, 403);
+  }
+
+  return { userId: user.id };
+}
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+
+    const body = await req.json();
+    const { action, payload } = body || {};
+
+    if (!action) {
+      return jsonResponse({ error: "Missing action parameter" }, 400);
+    }
+
+    // ------------------------------------------------------------------------
+    // PUBLIC: getUnits (returns active internal & external unit lists)
+    // ------------------------------------------------------------------------
+    if (action === "getUnits") {
+      const [internalRes, eksternalRes] = await Promise.all([
+        supabaseAdmin
+          .from("master_unit_internal")
+          .select("name")
+          .eq("is_active", true)
+          .order("name", { ascending: true }),
+        supabaseAdmin
+          .from("master_unit_eksternal")
+          .select("name")
+          .eq("is_active", true)
+          .order("name", { ascending: true }),
+      ]);
+
+      return jsonResponse({
+        internal: (internalRes.data || []).map((r: { name: string }) => r.name),
+        eksternal: (eksternalRes.data || []).map((r: { name: string }) => r.name),
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // PUBLIC: submitRequest (YANTI public Zoom link request form)
+    // ------------------------------------------------------------------------
+    if (action === "submitRequest") {
+      const {
+        judul,
+        tanggal,
+        waktuMulai,
+        waktuSelesai,
+        namaPemohon,
+        emailPemohon,
+        noHp,
+        unitKerja,
+        kapasitas,
+        catatanPemohon,
+      } = payload || {};
+
+      if (
+        !judul?.trim() ||
+        !tanggal ||
+        !waktuMulai ||
+        !waktuSelesai ||
+        !namaPemohon?.trim() ||
+        !emailPemohon?.trim() ||
+        !noHp?.trim() ||
+        !unitKerja?.trim()
+      ) {
+        return jsonResponse({ error: "Semua field wajib harus diisi." }, 400);
+      }
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(emailPemohon.trim())) {
+        return jsonResponse({ error: "Format email tidak valid." }, 400);
+      }
+
+      const capNum = Number(kapasitas);
+      if (capNum !== 300 && capNum !== 1000) {
+        return jsonResponse({ error: "Jumlah kebutuhan peserta harus 300 atau 1000." }, 400);
+      }
+
+      const { data: inserted, error: insertError } = await supabaseAdmin
+        .from("zoom_requests")
+        .insert({
+          judul: judul.trim(),
+          tanggal,
+          waktu_mulai: normalizeTime(waktuMulai),
+          waktu_selesai: normalizeTime(waktuSelesai),
+          nama_pemohon: namaPemohon.trim(),
+          email_pemohon: emailPemohon.trim().toLowerCase(),
+          no_hp: noHp.trim(),
+          unit_kerja: unitKerja.trim(),
+          kapasitas: capNum,
+          catatan_pemohon: catatanPemohon?.trim() || null,
+          status: "Pending",
+        })
+        .select("*")
+        .single();
+
+      if (insertError) {
+        throw insertError;
+      }
+
+      const emailResult = await sendEmailViaGoogleScript({
+        type: "new_request",
+        requestId: inserted.id,
+        judul: inserted.judul,
+        tanggal: inserted.tanggal,
+        waktuMulai: inserted.waktu_mulai,
+        waktuSelesai: inserted.waktu_selesai,
+        namaPemohon: inserted.nama_pemohon,
+        emailPemohon: inserted.email_pemohon,
+        noHp: inserted.no_hp,
+        unitKerja: inserted.unit_kerja,
+        kapasitas: inserted.kapasitas,
+        catatanPemohon: inserted.catatan_pemohon || "-",
+      });
+
+      return jsonResponse({
+        request: inserted,
+        emailSent: emailResult.sent,
+        emailError: emailResult.error,
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // PROTECTED EDITOR ACTIONS: approveRequest / rejectRequest
+    // ------------------------------------------------------------------------
+    const authResult = await verifyZoomEditor(req, supabaseAdmin);
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    if (action === "approveRequest") {
+      const {
+        requestId,
+        zoomAccountId,
+        catatanEditor,
+        autoCreateZoom,
+        manualZoomLink,
+        manualMeetingId,
+        manualPasscode,
+        manualHostKey,
+      } = payload || {};
+
+      if (!requestId) {
+        return jsonResponse({ error: "requestId wajib diisi." }, 400);
+      }
+
+      const { data: reqRow, error: reqErr } = await supabaseAdmin
+        .from("zoom_requests")
+        .select("*")
+        .eq("id", requestId)
+        .single();
+
+      if (reqErr || !reqRow) {
+        return jsonResponse({ error: "Permintaan Zoom tidak ditemukan." }, 404);
+      }
+
+      let zoomAccount: { id: string; name: string; email?: string; host_key?: string } | null = null;
+      if (zoomAccountId) {
+        const { data: accData } = await supabaseAdmin
+          .from("zoom_accounts")
+          .select("id, name, email, host_key")
+          .eq("id", zoomAccountId)
+          .maybeSingle();
+        zoomAccount = accData;
+      }
+
+      let zoomLink = manualZoomLink?.trim() || "";
+      let meetingId = manualMeetingId?.trim() || "";
+      let passcode = manualPasscode?.trim() || "";
+      let hostKey = manualHostKey?.trim() || zoomAccount?.host_key || Deno.env.get("ZOOM_DEFAULT_HOST_KEY") || "";
+
+      if (autoCreateZoom) {
+        const created = await createZoomMeetingViaApi({
+          zoomUserEmail: zoomAccount?.email,
+          topic: reqRow.judul,
+          tanggal: reqRow.tanggal,
+          waktuMulai: reqRow.waktu_mulai,
+          waktuSelesai: reqRow.waktu_selesai,
+          agenda: `Unit/Satker: ${reqRow.unit_kerja}\nPemohon: ${reqRow.nama_pemohon} (${reqRow.email_pemohon} / ${reqRow.no_hp || '-'})${
+            reqRow.catatan_pemohon ? `\nCatatan: ${reqRow.catatan_pemohon}` : ""
+          }`,
+        });
+        zoomLink = created.joinUrl;
+        meetingId = created.meetingId;
+        passcode = created.passcode;
+        if (created.hostKey) {
+          hostKey = created.hostKey;
+        }
+      }
+
+      if (!zoomLink) {
+        return jsonResponse(
+          { error: "Link Zoom harus diisi (atau aktifkan buat meeting otomatis via Zoom API)." },
+          400
+        );
+      }
+
+      const undanganText = [
+        `Topik: ${reqRow.judul}`,
+        `Tanggal: ${reqRow.tanggal}`,
+        `Waktu: ${reqRow.waktu_mulai} - ${reqRow.waktu_selesai} WIB`,
+        `Join Zoom Meeting: ${zoomLink}`,
+        meetingId ? `Meeting ID: ${meetingId}` : null,
+        passcode ? `Passcode: ${passcode}` : null,
+        hostKey ? `Host Key (Claim Host): ${hostKey}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      // Insert into zoom_meetings so it appears in Jadwal & Kalender Pelayanan Zoom
+      const { data: createdMeeting, error: meetingErr } = await supabaseAdmin
+        .from("zoom_meetings")
+        .insert({
+          zoom_account_id: zoomAccountId || null,
+          tanggal: reqRow.tanggal,
+          waktu_mulai: reqRow.waktu_mulai,
+          waktu_selesai: reqRow.waktu_selesai,
+          kegiatan: reqRow.judul,
+          lokasi: "Zoom Meeting",
+          unit_kerja: reqRow.unit_kerja,
+          jenis_rapat: "Rapat Koordinasi",
+          status: "Scheduled",
+          zoom_link: zoomLink,
+          meeting_id: meetingId || null,
+          passcode: passcode || null,
+          undangan_text: undanganText,
+        })
+        .select("*")
+        .single();
+
+      if (meetingErr) {
+        throw meetingErr;
+      }
+
+      const { data: updatedRequest, error: updateErr } = await supabaseAdmin
+        .from("zoom_requests")
+        .update({
+          status: "Approved",
+          catatan_editor: catatanEditor?.trim() || null,
+          reviewed_by: authResult.userId,
+          reviewed_at: new Date().toISOString(),
+          zoom_account_id: zoomAccountId || null,
+          zoom_meeting_id: createdMeeting.id,
+          zoom_link: zoomLink,
+          meeting_id: meetingId || null,
+          passcode: passcode || null,
+          host_key: hostKey || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", requestId)
+        .select("*")
+        .single();
+
+      if (updateErr) {
+        throw updateErr;
+      }
+
+      const emailResult = await sendEmailViaGoogleScript({
+        type: "approved",
+        requestId: updatedRequest.id,
+        judul: updatedRequest.judul,
+        tanggal: updatedRequest.tanggal,
+        waktuMulai: updatedRequest.waktu_mulai,
+        waktuSelesai: updatedRequest.waktu_selesai,
+        namaPemohon: updatedRequest.nama_pemohon,
+        emailPemohon: updatedRequest.email_pemohon,
+        noHp: updatedRequest.no_hp || "-",
+        unitKerja: updatedRequest.unit_kerja,
+        kapasitas: updatedRequest.kapasitas,
+        zoomAccountName: zoomAccount?.name || "Zoom Pro KPPPA",
+        zoomLink,
+        meetingId: meetingId || "-",
+        passcode: passcode || "-",
+        hostKey: hostKey || "-",
+        catatanEditor: catatanEditor?.trim() || "-",
+      });
+
+      return jsonResponse({
+        request: updatedRequest,
+        meeting: createdMeeting,
+        emailSent: emailResult.sent,
+        emailError: emailResult.error,
+      });
+    }
+
+    if (action === "rejectRequest") {
+      const { requestId, catatanEditor } = payload || {};
+      if (!requestId) {
+        return jsonResponse({ error: "requestId wajib diisi." }, 400);
+      }
+
+      const { data: updatedRequest, error: updateErr } = await supabaseAdmin
+        .from("zoom_requests")
+        .update({
+          status: "Rejected",
+          catatan_editor: catatanEditor?.trim() || null,
+          reviewed_by: authResult.userId,
+          reviewed_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", requestId)
+        .select("*")
+        .single();
+
+      if (updateErr) {
+        throw updateErr;
+      }
+
+      const emailResult = await sendEmailViaGoogleScript({
+        type: "rejected",
+        requestId: updatedRequest.id,
+        judul: updatedRequest.judul,
+        tanggal: updatedRequest.tanggal,
+        waktuMulai: updatedRequest.waktu_mulai,
+        waktuSelesai: updatedRequest.waktu_selesai,
+        namaPemohon: updatedRequest.nama_pemohon,
+        emailPemohon: updatedRequest.email_pemohon,
+        noHp: updatedRequest.no_hp || "-",
+        unitKerja: updatedRequest.unit_kerja,
+        kapasitas: updatedRequest.kapasitas,
+        catatanEditor: catatanEditor?.trim() || "-",
+      });
+
+      return jsonResponse({
+        request: updatedRequest,
+        emailSent: emailResult.sent,
+        emailError: emailResult.error,
+      });
+    }
+
+    return jsonResponse({ error: `Unknown action: ${action}` }, 400);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("yanti-zoom Edge Function error:", msg);
+    return jsonResponse({ error: msg || "Internal server error" }, 500);
+  }
+});

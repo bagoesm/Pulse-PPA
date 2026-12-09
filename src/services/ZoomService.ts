@@ -1,7 +1,7 @@
 // src/services/ZoomService.ts
 // Service layer for Zoom Services business logic
 import { supabase as defaultSupabase } from '../lib/supabaseClient';
-import { ZoomMeeting, ZoomAccount, ZoomRoom, ZoomMeetingType, ZoomEditor } from '../../types';
+import { ZoomMeeting, ZoomAccount, ZoomRoom, ZoomMeetingType, ZoomEditor, ZoomRequest } from '../../types';
 import { handleDatabaseOperation } from '../utils/errorHandling';
 
 export class ZoomService {
@@ -428,6 +428,7 @@ export class ZoomService {
       name: row.name,
       email: row.email || undefined,
       password: row.password || undefined,
+      hostKey: row.host_key || undefined,
       kapasitas: row.kapasitas ?? 100,
       isActive: row.is_active ?? true,
       divisi: row.divisi || 'Biro Data dan Informasi',
@@ -501,6 +502,108 @@ export class ZoomService {
       console.error('Error removing zoom editor:', error);
       throw error;
     }
+  }
+
+  // ============================================================================
+  // 6. YANTI Zoom Requests
+  // ============================================================================
+
+  async getRequests(): Promise<ZoomRequest[]> {
+    try {
+      const { data } = await handleDatabaseOperation(
+        async () => {
+          const result = await this.supabase
+            .from('zoom_requests')
+            .select(`
+              *,
+              zoom_accounts (id, name, email, kapasitas, host_key)
+            `)
+            .order('created_at', { ascending: false });
+
+          if (result.error) throw result.error;
+          return result;
+        },
+        'getRequests'
+      );
+
+      return (data || []).map((row: any) => this.mapRequestFromDB(row));
+    } catch (error) {
+      console.error('Error fetching zoom requests:', error);
+      return [];
+    }
+  }
+
+  async approveRequest(payload: {
+    requestId: string;
+    zoomAccountId?: string;
+    catatanEditor?: string;
+    autoCreateZoom: boolean;
+    manualZoomLink?: string;
+    manualMeetingId?: string;
+    manualPasscode?: string;
+    manualHostKey?: string;
+  }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: {
+        action: 'approveRequest',
+        payload,
+      },
+    });
+    if (error) throw new Error(error.message || 'Gagal menyetujui permintaan Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return {
+      request: this.mapRequestFromDB(data.request),
+      emailSent: Boolean(data.emailSent),
+      emailError: data.emailError,
+    };
+  }
+
+  async rejectRequest(payload: {
+    requestId: string;
+    catatanEditor?: string;
+  }): Promise<{ request: ZoomRequest; emailSent: boolean; emailError?: string }> {
+    const { data, error } = await this.supabase.functions.invoke('yanti-zoom', {
+      body: {
+        action: 'rejectRequest',
+        payload,
+      },
+    });
+    if (error) throw new Error(error.message || 'Gagal menolak permintaan Zoom.');
+    if (data?.error) throw new Error(data.error);
+    return {
+      request: this.mapRequestFromDB(data.request),
+      emailSent: Boolean(data.emailSent),
+      emailError: data.emailError,
+    };
+  }
+
+  private mapRequestFromDB(row: any): ZoomRequest {
+    return {
+      id: row.id,
+      judul: row.judul,
+      tanggal: row.tanggal,
+      waktuMulai: row.waktu_mulai,
+      waktuSelesai: row.waktu_selesai,
+      namaPemohon: row.nama_pemohon,
+      emailPemohon: row.email_pemohon,
+      noHp: row.no_hp || '',
+      unitKerja: row.unit_kerja,
+      kapasitas: row.kapasitas === 1000 ? 1000 : 300,
+      catatanPemohon: row.catatan_pemohon || undefined,
+      status: row.status,
+      catatanEditor: row.catatan_editor || undefined,
+      reviewedBy: row.reviewed_by || null,
+      reviewedAt: row.reviewed_at || null,
+      zoomAccountId: row.zoom_account_id || null,
+      zoomMeetingId: row.zoom_meeting_id || null,
+      zoomLink: row.zoom_link || undefined,
+      meetingId: row.meeting_id || undefined,
+      passcode: row.passcode || undefined,
+      hostKey: row.host_key || undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      zoomAccount: row.zoom_accounts ? this.mapAccountFromDB(row.zoom_accounts) : undefined,
+    };
   }
 }
 

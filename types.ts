@@ -1002,11 +1002,39 @@ export interface ZoomAccount {
   name: string;
   email?: string;
   password?: string;
+  hostKey?: string;
   kapasitas: number;
   isActive: boolean;
   divisi: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ZoomRequest {
+  id: string;
+  judul: string;
+  tanggal: string;
+  waktuMulai: string;
+  waktuSelesai: string;
+  namaPemohon: string;
+  emailPemohon: string;
+  noHp: string;
+  unitKerja: string;
+  kapasitas: 300 | 1000;
+  catatanPemohon?: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  catatanEditor?: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  zoomAccountId?: string | null;
+  zoomMeetingId?: string | null;
+  zoomLink?: string;
+  meetingId?: string;
+  passcode?: string;
+  hostKey?: string;
+  createdAt: string;
+  updatedAt: string;
+  zoomAccount?: ZoomAccount;
 }
 
 export interface ZoomEditor {

@@ -7,10 +7,11 @@ import {
   ChevronRight, RefreshCw, BarChart2, Briefcase, Activity, X,
   FileSpreadsheet, Upload, Download
 } from 'lucide-react';
-import { ZoomMeeting, ZoomAccount, ZoomEditor } from '../../types';
+import { ZoomMeeting, ZoomAccount, ZoomEditor, ZoomRequest } from '../../types';
 import { zoomService } from '../services/ZoomService';
 import AddZoomScheduleModal from './AddZoomScheduleModal';
 import ZoomAccountManager from './ZoomAccountManager';
+import ZoomRequestsTab from './ZoomRequestsTab';
 import SearchableSelect from './SearchableSelect';
 import ZoomPendampinganCalendar from './ZoomPendampinganCalendar';
 import UserAvatar from './UserAvatar';
@@ -67,11 +68,12 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
   const { currentUser } = useAuth();
 
   // Navigation state
-  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'schedules' | 'calendar' | 'accounts'>('dashboard');
+  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'schedules' | 'requests' | 'calendar' | 'accounts'>('dashboard');
 
   // Data states
   const [meetings, setMeetings] = useState<ZoomMeeting[]>([]);
   const [accounts, setAccounts] = useState<ZoomAccount[]>([]);
+  const [requests, setRequests] = useState<ZoomRequest[]>([]);
   const [chartYearFilter, setChartYearFilter] = useState<string>('All');
 
   // Month formatter helper
@@ -275,11 +277,13 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
     try {
       setLoading(true);
       setError(null);
-      const [mtgs, accs, eds] = await Promise.all([
+      const [mtgs, accs, eds, reqs] = await Promise.all([
         zoomService.getMeetings(),
         zoomService.getAccounts(),
-        zoomService.getZoomEditors()
+        zoomService.getZoomEditors(),
+        zoomService.getRequests()
       ]);
+      setRequests(reqs);
 
       // Automatically mark past scheduled meetings as completed
       const now = new Date();
@@ -1024,6 +1028,22 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
         >
           Jadwal Rapat
           {activeSubTab === 'schedules' && (
+            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gov-600 rounded-full" />
+          )}
+        </button>
+        <button
+          onClick={() => setActiveSubTab('requests')}
+          className={`pb-3 font-bold text-base transition-colors relative flex items-center gap-2 ${
+            activeSubTab === 'requests' ? 'text-gov-600' : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span>Permintaan YANTI</span>
+          {requests.filter(r => r.status === 'Pending').length > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white">
+              {requests.filter(r => r.status === 'Pending').length}
+            </span>
+          )}
+          {activeSubTab === 'requests' && (
             <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gov-600 rounded-full" />
           )}
         </button>
@@ -1824,6 +1844,14 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
           </div>
 
         </div>
+      ) : activeSubTab === 'requests' ? (
+        <ZoomRequestsTab
+          requests={requests}
+          accounts={accounts}
+          canEdit={isDatinOrAdmin}
+          onRefresh={fetchData}
+          showNotification={showNotification}
+        />
       ) : activeSubTab === 'calendar' ? (
         <ZoomPendampinganCalendar
           meetings={meetings}
