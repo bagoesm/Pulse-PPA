@@ -659,7 +659,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
                               title={`${meeting.waktuMulai} - ${meeting.kegiatan}`}
                             >
                               <span className={`w-1.5 h-1.5 rounded-full ${cfg.dotColor} shrink-0`} />
-                              <span className="truncate">{meeting.waktuMulai} {meeting.unitKerja}</span>
+                              <span className="truncate">{meeting.waktuMulai} {meeting.kegiatan}</span>
                             </div>
                           );
                         })}
