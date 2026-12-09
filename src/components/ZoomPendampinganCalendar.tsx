@@ -64,6 +64,7 @@ export const ZoomPendampinganCalendar: React.FC<ZoomPendampinganCalendarProps> =
   meetings,
   usersMap,
   usersPhotoMap = {},
+  accounts = [],
   isDatinOrAdmin,
   onViewMeeting,
   onEditMeeting,
