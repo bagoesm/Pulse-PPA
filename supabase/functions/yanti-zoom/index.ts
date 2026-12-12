@@ -53,30 +53,22 @@ function formatWibTime(ms: number): string {
   return `${hh}:${mm}`;
 }
 
-const CHECKED_ZOOM_300_EMAILS = new Set([
-  "anugrah@kemenpppa.go.id",
-  "datin@kemenpppa.go.id",
-  "birodatin02@gmail.com",
-  "birodatin@kemenpppa.go.id",
-]);
-
-const CHECKED_ZOOM_500_EMAILS = new Set([
-  "birodatin.kpppa@gmail.com",
-]);
-
 async function fetchMeetingsForZoomToken(
   token: string,
-  allowedEmails: Set<string> | null,
+  emailToCapacity: Map<string, number>,
   fixedCapacity?: number
-): Promise<Array<{
-  meetingId: string;
-  topic: string;
-  joinUrl: string;
-  startMs: number;
-  endMs: number;
-  kapasitas: number;
-  hostEmail: string;
-}>> {
+): Promise<{
+  meetings: Array<{
+    meetingId: string;
+    topic: string;
+    joinUrl: string;
+    startMs: number;
+    endMs: number;
+    kapasitas: number;
+    hostEmail: string;
+  }>;
+  activeEmails: Array<{ email: string; kapasitas: number }>;
+}> {
   try {
     const usersRes = await fetch(
       "https://api.zoom.us/v2/users?status=active&page_size=100",
@@ -84,13 +76,16 @@ async function fetchMeetingsForZoomToken(
     );
     if (!usersRes.ok) {
       console.warn("Zoom list users failed:", usersRes.status);
-      return [];
+      return { meetings: [], activeEmails: [] };
     }
     const usersData = await usersRes.json();
-    const users: Array<{ id: string; email?: string }> = (usersData.users || []).filter(
-      (u: { email?: string }) =>
-        !allowedEmails || allowedEmails.has((u.email || "").toLowerCase().trim())
-    );
+    const users: Array<{ id: string; email?: string }> = usersData.users || [];
+
+    const activeEmails = users.map((u) => {
+      const email = (u.email || "").toLowerCase().trim();
+      const cap = fixedCapacity ?? (emailToCapacity.get(email) ?? 300);
+      return { email, kapasitas: cap };
+    });
 
     const perUserMeetings = await Promise.all(
       users.map(async (u) => {
@@ -102,7 +97,7 @@ async function fetchMeetingsForZoomToken(
           if (!mRes.ok) return [];
           const mData = await mRes.json();
           const hostEmail = (u.email || "").toLowerCase().trim();
-          const cap = fixedCapacity ?? (CHECKED_ZOOM_500_EMAILS.has(hostEmail) ? 500 : 300);
+          const cap = fixedCapacity ?? (emailToCapacity.get(hostEmail) ?? 300);
           return (mData.meetings || [])
             .filter((m: { start_time?: string }) => Boolean(m.start_time))
             .map((m: { id: number | string; topic?: string; join_url?: string; start_time: string; duration?: number }) => {
@@ -124,23 +119,54 @@ async function fetchMeetingsForZoomToken(
       })
     );
 
-    return perUserMeetings.flat();
+    return { meetings: perUserMeetings.flat(), activeEmails };
   } catch (err) {
     console.warn("fetchMeetingsForZoomToken error:", err);
-    return [];
+    return { meetings: [], activeEmails: [] };
   }
 }
 
-async function fetchZoomApiUpcomingMeetings(): Promise<Array<{
-  meetingId: string;
-  topic: string;
-  joinUrl: string;
-  startMs: number;
-  endMs: number;
-  kapasitas: number;
-  hostEmail: string;
-}>> {
-  const results: Array<{
+let zoomApiCache: {
+  timestamp: number;
+  meetings: Array<{
+    meetingId: string;
+    topic: string;
+    joinUrl: string;
+    startMs: number;
+    endMs: number;
+    kapasitas: number;
+    hostEmail: string;
+  }>;
+  activeEmails: Array<{ email: string; kapasitas: number }>;
+} | null = null;
+
+function invalidateZoomCache() {
+  zoomApiCache = null;
+}
+
+async function fetchZoomApiUpcomingMeetings(
+  emailToCapacity: Map<string, number> = new Map(),
+  forceRefresh = false
+): Promise<{
+  meetings: Array<{
+    meetingId: string;
+    topic: string;
+    joinUrl: string;
+    startMs: number;
+    endMs: number;
+    kapasitas: number;
+    hostEmail: string;
+  }>;
+  activeEmails: Array<{ email: string; kapasitas: number }>;
+}> {
+  if (!forceRefresh && zoomApiCache && Date.now() - zoomApiCache.timestamp < 20_000) {
+    return {
+      meetings: zoomApiCache.meetings,
+      activeEmails: zoomApiCache.activeEmails,
+    };
+  }
+
+  const meetings: Array<{
     meetingId: string;
     topic: string;
     joinUrl: string;
@@ -149,12 +175,13 @@ async function fetchZoomApiUpcomingMeetings(): Promise<Array<{
     kapasitas: number;
     hostEmail: string;
   }> = [];
+  const activeEmails: Array<{ email: string; kapasitas: number }> = [];
 
   try {
     const primaryToken = await getZoomAccessToken(false);
-    const primaryAllowed = new Set([...CHECKED_ZOOM_300_EMAILS, ...CHECKED_ZOOM_500_EMAILS]);
-    const primaryMeetings = await fetchMeetingsForZoomToken(primaryToken, primaryAllowed);
-    results.push(...primaryMeetings);
+    const primaryRes = await fetchMeetingsForZoomToken(primaryToken, emailToCapacity);
+    meetings.push(...primaryRes.meetings);
+    activeEmails.push(...primaryRes.activeEmails);
   } catch (err) {
     console.warn("Primary Zoom fetch error:", err);
   }
@@ -167,14 +194,70 @@ async function fetchZoomApiUpcomingMeetings(): Promise<Array<{
   ) {
     try {
       const token1000 = await getZoomAccessToken(true);
-      const meetings1000 = await fetchMeetingsForZoomToken(token1000, null, 1000);
-      results.push(...meetings1000);
+      const res1000 = await fetchMeetingsForZoomToken(token1000, emailToCapacity, 1000);
+      meetings.push(...res1000.meetings);
+      activeEmails.push(...res1000.activeEmails);
     } catch (err) {
       console.warn("Zoom 1000 account fetch error:", err);
     }
   }
 
-  return results;
+  zoomApiCache = {
+    timestamp: Date.now(),
+    meetings,
+    activeEmails,
+  };
+
+  return { meetings, activeEmails };
+}
+
+async function pickAvailableZoomHostEmail(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  tanggal: string,
+  waktuMulai: string,
+  waktuSelesai: string
+): Promise<{ email?: string; accountId?: string | null }> {
+  const { data: accounts } = await supabaseAdmin
+    .from("zoom_accounts")
+    .select("id, email, kapasitas")
+    .eq("is_active", true);
+
+  const emailToCapacity = new Map<string, number>();
+  const emailToId = new Map<string, string>();
+  for (const acc of accounts || []) {
+    if (acc.email) {
+      const em = String(acc.email).toLowerCase().trim();
+      emailToCapacity.set(em, Number(acc.kapasitas) || 300);
+      emailToId.set(em, acc.id);
+    }
+  }
+
+  const zoomApiRes = await fetchZoomApiUpcomingMeetings(emailToCapacity, true);
+  const candidates = zoomApiRes.activeEmails.filter((u) => u.kapasitas < 500 && u.email);
+  if (candidates.length === 0) return {};
+
+  const reqStartMs = Date.parse(`${tanggal}T${normalizeTime(waktuMulai)}:00+07:00`);
+  const reqEndMs = Date.parse(`${tanggal}T${normalizeTime(waktuSelesai)}:00+07:00`);
+
+  const conflictCount = new Map<string, number>();
+  for (const c of candidates) conflictCount.set(c.email, 0);
+
+  for (const zm of zoomApiRes.meetings) {
+    if (Number.isNaN(zm.startMs) || Number.isNaN(zm.endMs)) continue;
+    if (reqStartMs < zm.endMs && reqEndMs > zm.startMs && conflictCount.has(zm.hostEmail)) {
+      conflictCount.set(zm.hostEmail, (conflictCount.get(zm.hostEmail) || 0) + 1);
+    }
+  }
+
+  // Sort by fewest conflicts on that time slot (0 conflicts first, max 1 concurrent)
+  const sorted = [...candidates].sort(
+    (a, b) => (conflictCount.get(a.email) || 0) - (conflictCount.get(b.email) || 0)
+  );
+  const chosenEmail = sorted[0].email;
+  return {
+    email: chosenEmail,
+    accountId: emailToId.get(chosenEmail) || null,
+  };
 }
 
 async function computeAvailability(
@@ -183,7 +266,8 @@ async function computeAvailability(
   waktuMulai: string,
   waktuSelesai: string
 ) {
-  const [{ data: meetings }, { data: pendingRequests }] = await Promise.all([
+  const [{ data: accounts }, { data: meetings }, { data: pendingRequests }] = await Promise.all([
+    supabaseAdmin.from("zoom_accounts").select("email, kapasitas").eq("is_active", true),
     supabaseAdmin
       .from("zoom_meetings")
       .select("meeting_id, waktu_mulai, waktu_selesai, status, zoom_accounts (kapasitas)")
@@ -195,6 +279,13 @@ async function computeAvailability(
       .eq("tanggal", tanggal)
       .eq("status", "Pending"),
   ]);
+
+  const emailToCapacity = new Map<string, number>();
+  for (const acc of accounts || []) {
+    if (acc.email) {
+      emailToCapacity.set(String(acc.email).toLowerCase().trim(), Number(acc.kapasitas) || 300);
+    }
+  }
 
   const reqStartMs = Date.parse(`${tanggal}T${normalizeTime(waktuMulai)}:00+07:00`);
   const reqEndMs = Date.parse(`${tanggal}T${normalizeTime(waktuSelesai)}:00+07:00`);
@@ -220,9 +311,9 @@ async function computeAvailability(
     }
   };
 
-  // 1. Live Zoom API check across configured 300/500 accounts (+ optional 1000 account)
-  const zoomApiMeetings = await fetchZoomApiUpcomingMeetings();
-  for (const zm of zoomApiMeetings) {
+  // 1. Live Zoom API check across ALL active users in configured Zoom accounts
+  const zoomApiRes = await fetchZoomApiUpcomingMeetings(emailToCapacity);
+  for (const zm of zoomApiRes.meetings) {
     if (Number.isNaN(zm.startMs) || Number.isNaN(zm.endMs)) continue;
     if (reqStartMs < zm.endMs && reqEndMs > zm.startMs) {
       if (seenZoomMeetingIds.has(zm.meetingId)) continue;
@@ -258,9 +349,19 @@ async function computeAvailability(
     });
   }
 
-  const limit300 = CHECKED_ZOOM_300_EMAILS.size * 2; // 4 * 2 = 8
-  const limit500 = CHECKED_ZOOM_500_EMAILS.size;     // 1
-  const limit1000 = 1;
+  // Dynamic slot limits from active Zoom users (inactive/removed accounts are excluded)
+  let count300 = 0;
+  let count500 = 0;
+  let count1000 = 0;
+  for (const u of zoomApiRes.activeEmails) {
+    if (u.kapasitas >= 1000) count1000++;
+    else if (u.kapasitas >= 500) count500++;
+    else count300++;
+  }
+
+  const limit300 = count300 > 0 ? count300 * 2 : 0;
+  const limit500 = count500;
+  const limit1000 = count1000;
 
   return {
     limit300,
@@ -735,6 +836,25 @@ serve(async (req) => {
         );
       }
 
+      // Prevent duplicate pending submission
+      const { data: dupReq } = await supabaseAdmin
+        .from("zoom_requests")
+        .select("id")
+        .eq("status", "Pending")
+        .eq("tanggal", tanggal)
+        .eq("waktu_mulai", normalizeTime(waktuMulai))
+        .eq("email_pemohon", emailPemohon.trim().toLowerCase())
+        .ilike("judul", judul.trim())
+        .limit(1)
+        .maybeSingle();
+
+      if (dupReq) {
+        return jsonResponse(
+          { error: "Permintaan yang sama sudah terkirim dan sedang menunggu persetujuan." },
+          409
+        );
+      }
+
       const validJenisRapat =
         jenisRapat === "Pendampingan Zoom" ? "Pendampingan Zoom" : "Peminjaman Zoom";
 
@@ -823,6 +943,36 @@ serve(async (req) => {
         return jsonResponse({ error: "Permintaan Zoom tidak ditemukan." }, 404);
       }
 
+      if (reqRow.status === "Approved" || reqRow.zoom_meeting_id) {
+        return jsonResponse(
+          { error: "Permintaan ini sudah disetujui sebelumnya dan link Zoom sudah dibuat." },
+          409
+        );
+      }
+
+      // Atomic claim lock so concurrent editors cannot double-approve
+      const { data: claimedRow } = await supabaseAdmin
+        .from("zoom_requests")
+        .update({
+          reviewed_by: authResult.userId,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", requestId)
+        .eq("status", "Pending")
+        .is("reviewed_by", null)
+        .select("*")
+        .maybeSingle();
+
+      if (!claimedRow) {
+        return jsonResponse(
+          { error: "Permintaan ini sedang diproses atau sudah disetujui oleh editor lain." },
+          409
+        );
+      }
+
+      const reqRow = claimedRow;
+      try {
+
       let zoomAccount: { id: string; name: string; email?: string; host_key?: string } | null = null;
       if (zoomAccountId) {
         const { data: accData } = await supabaseAdmin
@@ -842,6 +992,7 @@ serve(async (req) => {
       let meetingId = manualMeetingId?.trim() || "";
       let passcode = manualPasscode?.trim() || customPasscode?.trim() || "";
       let hostKey = manualHostKey?.trim() || zoomAccount?.host_key || Deno.env.get("ZOOM_DEFAULT_HOST_KEY") || "";
+      let effectiveAccountId = zoomAccountId || null;
 
       if (autoCreateZoom) {
         const use1000 =
@@ -849,8 +1000,21 @@ serve(async (req) => {
           Boolean(Deno.env.get("ZOOM_1000_ACCOUNT_ID")) &&
           Boolean(Deno.env.get("ZOOM_1000_CLIENT_ID")) &&
           Boolean(Deno.env.get("ZOOM_1000_CLIENT_SECRET"));
+
+        let targetEmail = zoomAccount?.email;
+        if (!targetEmail && !use1000 && reqRow.kapasitas < 500) {
+          const picked = await pickAvailableZoomHostEmail(
+            supabaseAdmin,
+            reqRow.tanggal,
+            reqRow.waktu_mulai,
+            reqRow.waktu_selesai
+          );
+          if (picked.email) targetEmail = picked.email;
+          if (!effectiveAccountId && picked.accountId) effectiveAccountId = picked.accountId;
+        }
+
         const created = await createZoomMeetingViaApi({
-          zoomUserEmail: zoomAccount?.email,
+          zoomUserEmail: targetEmail,
           topic: finalJudul,
           tanggal: reqRow.tanggal,
           waktuMulai: reqRow.waktu_mulai,
@@ -863,6 +1027,7 @@ serve(async (req) => {
             reqRow.catatan_pemohon ? `\nCatatan: ${reqRow.catatan_pemohon}` : ""
           }`,
         });
+        invalidateZoomCache();
         zoomLink = created.joinUrl;
         meetingId = created.meetingId;
         passcode = created.passcode;
@@ -872,6 +1037,7 @@ serve(async (req) => {
       }
 
       if (!zoomLink) {
+        await supabaseAdmin.from("zoom_requests").update({ reviewed_by: null }).eq("id", requestId).eq("status", "Pending");
         return jsonResponse(
           { error: "Link Zoom harus diisi (atau aktifkan buat meeting otomatis via Zoom API)." },
           400
@@ -894,7 +1060,7 @@ serve(async (req) => {
       const { data: createdMeeting, error: meetingErr } = await supabaseAdmin
         .from("zoom_meetings")
         .insert({
-          zoom_account_id: zoomAccountId || null,
+          zoom_account_id: effectiveAccountId,
           tanggal: reqRow.tanggal,
           waktu_mulai: reqRow.waktu_mulai,
           waktu_selesai: reqRow.waktu_selesai,
@@ -923,7 +1089,7 @@ serve(async (req) => {
           catatan_editor: catatanEditor?.trim() || null,
           reviewed_by: authResult.userId,
           reviewed_at: new Date().toISOString(),
-          zoom_account_id: zoomAccountId || null,
+          zoom_account_id: effectiveAccountId,
           zoom_meeting_id: createdMeeting.id,
           zoom_link: zoomLink,
           meeting_id: meetingId || null,
@@ -968,6 +1134,15 @@ serve(async (req) => {
         emailSent: emailResult.sent,
         emailError: emailResult.error,
       });
+      } catch (approveErr) {
+        // Release claim lock if approval failed before completion
+        await supabaseAdmin
+          .from("zoom_requests")
+          .update({ reviewed_by: null })
+          .eq("id", requestId)
+          .eq("status", "Pending");
+        throw approveErr;
+      }
     }
 
     if (action === "rejectRequest") {
@@ -1046,6 +1221,13 @@ serve(async (req) => {
 
       if (reqErr || !reqRow) {
         return jsonResponse({ error: "Permintaan Zoom tidak ditemukan." }, 404);
+      }
+
+      if (reqRow.status === "Approved" || reqRow.zoom_meeting_id) {
+        return jsonResponse(
+          { error: "Permintaan ini sudah disetujui sebelumnya dan link Zoom sudah dibuat." },
+          409
+        );
       }
 
       const finalJudul = judul?.trim() || reqRow.judul;
@@ -1174,32 +1356,30 @@ serve(async (req) => {
     }
 
     if (action === "syncZoomMeetings") {
-      const [zoomApiMeetings, { data: accounts }, { data: existingMeetings }] = await Promise.all([
-        fetchZoomApiUpcomingMeetings(),
+      const [{ data: accounts }, { data: existingMeetings }] = await Promise.all([
         supabaseAdmin.from("zoom_accounts").select("id, name, email, kapasitas").eq("is_active", true),
         supabaseAdmin
           .from("zoom_meetings")
           .select("id, meeting_id, tanggal, waktu_mulai, waktu_selesai, kegiatan, zoom_link, status, zoom_account_id"),
       ]);
 
+      const emailToCapacity = new Map<string, number>();
       const emailToAccount = new Map<string, { id: string; name: string }>();
       const syncedAccountIds = new Set<string>();
       for (const acc of accounts || []) {
         if (acc.email) {
           const emailLower = String(acc.email).toLowerCase().trim();
+          emailToCapacity.set(emailLower, Number(acc.kapasitas) || 300);
           emailToAccount.set(emailLower, {
             id: acc.id,
             name: acc.name || acc.email,
           });
-          if (
-            CHECKED_ZOOM_300_EMAILS.has(emailLower) ||
-            CHECKED_ZOOM_500_EMAILS.has(emailLower) ||
-            Number(acc.kapasitas) >= 1000
-          ) {
-            syncedAccountIds.add(acc.id);
-          }
+          syncedAccountIds.add(acc.id);
         }
       }
+
+      const zoomApiRes = await fetchZoomApiUpcomingMeetings(emailToCapacity, true);
+      const zoomApiMeetings = zoomApiRes.meetings;
 
       const todayWib = formatWibDate(Date.now());
       const existingByKey = new Map<string, any>();
@@ -1301,9 +1481,22 @@ serve(async (req) => {
         });
       }
 
+      let insertedCount = 0;
       if (toInsert.length > 0) {
         const { error: insertErr } = await supabaseAdmin.from("zoom_meetings").insert(toInsert);
-        if (insertErr) throw insertErr;
+        if (insertErr) {
+          // If concurrent sync hit unique constraint, insert safely one by one ignoring 23505
+          if (insertErr.code === "23505") {
+            for (const row of toInsert) {
+              const { error: singleErr } = await supabaseAdmin.from("zoom_meetings").insert(row);
+              if (!singleErr) insertedCount++;
+            }
+          } else {
+            throw insertErr;
+          }
+        } else {
+          insertedCount = toInsert.length;
+        }
       }
 
       // Mark future Scheduled meetings from synced accounts as Cancelled if deleted in Zoom
@@ -1326,7 +1519,7 @@ serve(async (req) => {
       }
 
       return jsonResponse({
-        importedCount: toInsert.length,
+        importedCount: insertedCount,
         updatedCount,
         cancelledCount,
         skippedCount,
@@ -1404,6 +1597,25 @@ serve(async (req) => {
         return jsonResponse({ error: "Judul, tanggal, dan waktu wajib diisi." }, 400);
       }
 
+      // Prevent duplicate Zoom meeting creation for identical active schedule
+      const { data: dupMeeting } = await supabaseAdmin
+        .from("zoom_meetings")
+        .select("id, meeting_id")
+        .eq("tanggal", tanggal)
+        .eq("waktu_mulai", normalizeTime(waktuMulai))
+        .eq("waktu_selesai", normalizeTime(waktuSelesai))
+        .neq("status", "Cancelled")
+        .ilike("kegiatan", kegiatan.trim())
+        .limit(1)
+        .maybeSingle();
+
+      if (dupMeeting) {
+        return jsonResponse(
+          { error: "Jadwal rapat dengan judul dan waktu yang sama sudah ada (mencegah pembuatan ganda di Zoom)." },
+          409
+        );
+      }
+
       let zoomAccount: { id: string; email?: string; kapasitas?: number; host_key?: string } | null = null;
       if (zoomAccountId) {
         const { data: accData } = await supabaseAdmin
@@ -1423,7 +1635,25 @@ serve(async (req) => {
 
       let targetZoomEmail = zoomAccount?.email;
       if (!targetZoomEmail && !use1000 && targetCap >= 500 && targetCap < 1000) {
-        targetZoomEmail = "birodatin.kpppa@gmail.com";
+        const { data: acc500 } = await supabaseAdmin
+          .from("zoom_accounts")
+          .select("email")
+          .eq("is_active", true)
+          .gte("kapasitas", 500)
+          .lt("kapasitas", 1000)
+          .limit(1)
+          .maybeSingle();
+        if (acc500?.email) targetZoomEmail = acc500.email;
+      }
+
+      if (!targetZoomEmail && !use1000 && targetCap < 500) {
+        const picked = await pickAvailableZoomHostEmail(
+          supabaseAdmin,
+          tanggal,
+          waktuMulai,
+          waktuSelesai
+        );
+        if (picked.email) targetZoomEmail = picked.email;
       }
 
       const created = await createZoomMeetingViaApi({
@@ -1437,6 +1667,7 @@ serve(async (req) => {
         joinBeforeHost: typeof joinBeforeHost === "boolean" ? joinBeforeHost : true,
         use1000Account: use1000,
       });
+      invalidateZoomCache();
 
       let resolvedZoomAccountId: string | null = zoomAccount?.id || null;
       if (!resolvedZoomAccountId && created.hostEmail) {

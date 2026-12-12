@@ -106,6 +106,28 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
         setWaitingRoom(false);
         setJoinBeforeHost(true);
         setAvailResult(null);
+
+        // Auto-pull latest Zoom settings when editing a meeting with Meeting ID
+        if (initialData.meetingId?.trim()) {
+          setIsPullingSettings(true);
+          zoomService.getZoomMeetingSettings({
+            meetingId: initialData.meetingId.trim(),
+            zoomAccountId: initialData.zoomAccountId || undefined,
+          })
+            .then((details) => {
+              if (details.passcode) setPasscode(details.passcode);
+              if (details.joinUrl) setZoomLink(details.joinUrl);
+              if (details.resolvedZoomAccountId && !initialData.zoomAccountId) {
+                setZoomAccountId(details.resolvedZoomAccountId);
+              }
+              setWaitingRoom(details.waitingRoom);
+              setJoinBeforeHost(details.joinBeforeHost);
+            })
+            .catch(() => {
+              // Silent fallback; user can still edit manually
+            })
+            .finally(() => setIsPullingSettings(false));
+        }
       } else {
         resetForm();
       }
@@ -131,7 +153,12 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
           waktuSelesai,
           kapasitas: cap,
         });
-        if (active) setAvailResult(res);
+        if (active) {
+          setAvailResult(res);
+          if (kapasitas === 500 && res.limit500 === 0 && res.limit300 > 0) {
+            setKapasitas(300);
+          }
+        }
       } catch {
         // Ignore silent check errors
       } finally {
@@ -609,10 +636,12 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
                       : cap === 300
                         ? 8
                         : 1;
+                    const isInactive = availResult !== null && lim === 0;
                     return (
                       <button
                         key={cap}
                         type="button"
+                        disabled={isInactive}
                         onClick={() => {
                           setKapasitas(cap);
                           if (zoomAccountId) {
@@ -624,18 +653,22 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
                           }
                         }}
                         className={`flex flex-col items-center justify-center gap-1 p-3 rounded-xl border-2 text-sm font-semibold transition-all ${
-                          selected
-                            ? 'border-gov-600 bg-gov-50 text-gov-800 shadow-sm'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          isInactive
+                            ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed opacity-70'
+                            : selected
+                              ? 'border-gov-600 bg-gov-50 text-gov-800 shadow-sm'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
-                          <Users size={16} className={selected ? 'text-gov-600' : 'text-slate-400'} />
+                          <Users size={16} className={isInactive ? 'text-slate-300' : selected ? 'text-gov-600' : 'text-slate-400'} />
                           <span>{cap} Peserta</span>
                         </div>
                         {rem !== null && (
-                          <span className={`text-[11px] font-medium ${rem > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                            {rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
+                          <span className={`text-[11px] font-medium ${
+                            isInactive ? 'text-slate-400' : rem > 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}>
+                            {isInactive ? 'Tidak Aktif' : rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
                           </span>
                         )}
                       </button>
@@ -797,12 +830,18 @@ const AddZoomScheduleModal: React.FC<AddZoomScheduleModalProps> = ({
                 <SearchableSelect
                   options={zoomAccounts.filter(acc => acc.isActive || acc.id === zoomAccountId).map(acc => ({
                     value: acc.id,
-                    label: `${acc.name} ${!acc.isActive ? '(Nonaktif)' : ''} ${acc.email ? `(${acc.email})` : ''}`
+                    label: `${acc.name} [${acc.kapasitas} peserta]${!acc.isActive ? ' (Nonaktif)' : ''}${acc.email ? ` (${acc.email})` : ''}`
                   }))}
                   value={zoomAccountId}
-                  onChange={setZoomAccountId}
+                  onChange={(val) => {
+                    setZoomAccountId(val);
+                    const acc = zoomAccounts.find(a => a.id === val);
+                    if (acc) {
+                      setKapasitas(acc.kapasitas >= 1000 ? 1000 : acc.kapasitas >= 500 ? 500 : 300);
+                    }
+                  }}
                   placeholder="Cari akun Zoom..."
-                  emptyOption="-- Pilih Akun Zoom --"
+                  emptyOption="-- Pilih Akun Zoom (Otomatis) --"
                 />
               </div>
 

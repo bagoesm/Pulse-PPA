@@ -26,6 +26,7 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<'Pending' | 'Approved' | 'Rejected' | 'History' | 'All'>('Pending');
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedPortal, setCopiedPortal] = useState(false);
+  const [copiedReqId, setCopiedReqId] = useState<string | null>(null);
 
   // Approve modal state
   const [approvingReq, setApprovingReq] = useState<ZoomRequest | null>(null);
@@ -144,6 +145,29 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
     navigator.clipboard.writeText(publicPortalUrl);
     setCopiedPortal(true);
     setTimeout(() => setCopiedPortal(false), 2000);
+  };
+
+  const formatWaUrl = (noHp: string) => {
+    const digits = noHp.replace(/\D/g, '');
+    if (!digits) return '';
+    const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits.startsWith('62') ? digits : `62${digits}`;
+    return `https://wa.me/${normalized}`;
+  };
+
+  const handleCopyZoomInfo = (req: ZoomRequest) => {
+    const text = [
+      `*Detail Zoom Meeting — YANTI (Layanan TI)*`,
+      `Topik: ${req.judul}`,
+      `Tanggal: ${req.tanggal}`,
+      `Waktu: ${req.waktuMulai} - ${req.waktuSelesai} WIB`,
+      req.zoomLink ? `Link Zoom: ${req.zoomLink}` : null,
+      req.meetingId ? `Meeting ID: ${req.meetingId}` : null,
+      req.passcode ? `Passcode: ${req.passcode}` : null,
+      req.hostKey ? `Host Key (Claim Host): ${req.hostKey}` : null,
+    ].filter(Boolean).join('\n');
+    navigator.clipboard.writeText(text);
+    setCopiedReqId(req.id);
+    setTimeout(() => setCopiedReqId(null), 2000);
   };
 
   const openApproveModal = (req: ZoomRequest) => {
@@ -542,9 +566,19 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
                       </span>
                     </div>
                     {req.noHp && (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         <Phone size={14} className="text-slate-400 shrink-0" />
                         <span>{req.noHp}</span>
+                        {formatWaUrl(req.noHp) && (
+                          <a
+                            href={formatWaUrl(req.noHp)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition-colors"
+                          >
+                            Chat WA
+                          </a>
+                        )}
                       </div>
                     )}
                   </div>
@@ -574,18 +608,28 @@ export const ZoomRequestsTab: React.FC<ZoomRequestsTabProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap gap-2 pt-0.5">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
-                          req.waitingRoom ? 'bg-amber-100 text-amber-800' : 'bg-white/80 text-slate-600 border border-emerald-200'
-                        }`}>
-                          <Shield size={11} />
-                          Ruang Tunggu: {req.waitingRoom ? 'Aktif' : 'Nonaktif'}
-                        </span>
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
-                          (req.joinBeforeHost ?? true) ? 'bg-blue-100 text-blue-800' : 'bg-white/80 text-slate-600 border border-emerald-200'
-                        }`}>
-                          Gabung Kapan Saja: {(req.joinBeforeHost ?? true) ? 'Ya' : 'Tidak'}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex flex-wrap gap-2">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
+                            req.waitingRoom ? 'bg-amber-100 text-amber-800' : 'bg-white/80 text-slate-600 border border-emerald-200'
+                          }`}>
+                            <Shield size={11} />
+                            Ruang Tunggu: {req.waitingRoom ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
+                            (req.joinBeforeHost ?? true) ? 'bg-blue-100 text-blue-800' : 'bg-white/80 text-slate-600 border border-emerald-200'
+                          }`}>
+                            Gabung Kapan Saja: {(req.joinBeforeHost ?? true) ? 'Ya' : 'Tidak'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyZoomInfo(req)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold transition-colors"
+                        >
+                          {copiedReqId === req.id ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedReqId === req.id ? 'Tersalin' : 'Salin Info Zoom'}
+                        </button>
                       </div>
                     </div>
                   )}

@@ -82,6 +82,9 @@ export const YantiPortalPage: React.FC = () => {
         });
         if (!fnError && data && !data.error && active) {
           setAvailability(data);
+          if (kapasitas === 500 && data.limit500 === 0 && data.limit300 > 0) {
+            setKapasitas(300);
+          }
         }
       } catch (err) {
         console.error('Gagal cek ketersediaan jadwal:', err);
@@ -498,24 +501,30 @@ export const YantiPortalPage: React.FC = () => {
                     : cap === 300
                       ? 8
                       : 1;
+                  const isInactive = availability !== null && lim === 0;
                   return (
                     <button
                       key={cap}
                       type="button"
+                      disabled={isInactive}
                       onClick={() => setKapasitas(cap)}
                       className={`flex flex-col items-center justify-center gap-1 p-3.5 rounded-xl border-2 text-sm font-semibold transition-all ${
-                        selected
-                          ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-sm'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        isInactive
+                          ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed opacity-70'
+                          : selected
+                            ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-sm'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <Users size={18} className={selected ? 'text-blue-600' : 'text-slate-400'} />
+                        <Users size={18} className={isInactive ? 'text-slate-300' : selected ? 'text-blue-600' : 'text-slate-400'} />
                         <span>{cap} Peserta</span>
                       </div>
                       {rem !== null && (
-                        <span className={`text-[11px] font-medium ${rem > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          {rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
+                        <span className={`text-[11px] font-medium ${
+                          isInactive ? 'text-slate-400' : rem > 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}>
+                          {isInactive ? 'Tidak Aktif' : rem > 0 ? `Tersedia (${rem}/${lim} slot)` : `Penuh (0/${lim} slot)`}
                         </span>
                       )}
                     </button>
