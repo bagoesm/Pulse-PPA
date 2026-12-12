@@ -395,9 +395,11 @@ const PelayananZoomPage: React.FC<PelayananZoomPageProps> = ({ showNotification 
 
   // Save/Update Meeting callback
   const handleSaveMeeting = (meeting: ZoomMeeting) => {
-    // Refresh data
-    fetchData();
-    // Update active details if it was edited
+    // Immediately reflect saved meeting (including operator) in UI without waiting for full refetch
+    setMeetings((prev) => {
+      const exists = prev.some((m) => m.id === meeting.id);
+      return exists ? prev.map((m) => (m.id === meeting.id ? meeting : m)) : [meeting, ...prev];
+    });
     if (editingMeeting) {
       setSelectedMeetingDetail(meeting);
     }
