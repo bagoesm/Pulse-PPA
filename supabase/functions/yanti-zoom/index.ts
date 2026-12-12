@@ -970,7 +970,6 @@ serve(async (req) => {
         );
       }
 
-      const reqRow = claimedRow;
       try {
 
       let zoomAccount: { id: string; name: string; email?: string; host_key?: string } | null = null;
