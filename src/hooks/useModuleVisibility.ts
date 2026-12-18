@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { User } from '../../types';
 import { moduleVisibilityService } from '../services/ModuleVisibilityService';
-import { attendanceService } from '../services/AttendanceService';
 import { isMenteriOrWakilMenteri } from '../utils/authorization';
 
 export function useModuleVisibility(currentUser: User | null) {
@@ -32,9 +31,6 @@ export function useModuleVisibility(currentUser: User | null) {
         'Inventori BMN',
         'Pelayanan Zoom',
         'Penilaian Arsip',
-        'Laporan WFA',
-        'Laporan Absensi',
-        'Absensi Saya',
         'Pengumuman',
         'Saran Masukan',
         'Analitik',
@@ -46,20 +42,8 @@ export function useModuleVisibility(currentUser: User | null) {
 
     try {
       setLoading(true);
-      const [modules, isAttendanceEditor] = await Promise.all([
-        moduleVisibilityService.getVisibleModulesForDivisi(currentUser.divisi),
-        attendanceService.checkIsAttendanceEditor(currentUser.id, currentUser.divisi || '')
-      ]);
-      
-      let finalModules = [...modules];
-      // Filter out 'Laporan Absensi' for regular staff by default unless designated editor
-      finalModules = finalModules.filter((m) => m !== 'Laporan Absensi');
-      
-      if (isAttendanceEditor && !finalModules.includes('Laporan Absensi')) {
-        finalModules.push('Laporan Absensi');
-      }
-
-      setVisibleModules(finalModules);
+      const modules = await moduleVisibilityService.getVisibleModulesForDivisi(currentUser.divisi);
+      setVisibleModules(modules);
     } catch (error) {
       console.error('Failed to load module visibility:', error);
       // Fallback in case of error
@@ -76,8 +60,6 @@ export function useModuleVisibility(currentUser: User | null) {
           'Inventori Data',
           'Inventori BMN',
           'Penilaian Arsip',
-          'Laporan WFA',
-          'Absensi Saya',
           'Diskusi & Chat',
           'Pengumuman',
           'Saran Masukan',
@@ -105,7 +87,7 @@ export function useModuleVisibility(currentUser: User | null) {
           return moduleName === 'Monitoring Capaian';
         }
         // During loading, show standard items to prevent flashing, but hide restricted ones
-        if (moduleName === 'Pelayanan Zoom' || moduleName === 'Manajemen Modul' || moduleName === 'Laporan Absensi' || moduleName === 'Scrum Board') {
+        if (moduleName === 'Pelayanan Zoom' || moduleName === 'Manajemen Modul' || moduleName === 'Scrum Board') {
           return false;
         }
         return true;

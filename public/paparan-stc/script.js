@@ -750,17 +750,22 @@ function initFeedbackSystem() {
                 minute: '2-digit'
             });
 
+            const safeSlideNum = Number.isFinite(Number(note.slide_index)) ? Number(note.slide_index) + 1 : 1;
+            const safeAuthor = escapeHTML(String(note.author || 'Anonim'));
+            const safeDate = escapeHTML(String(formattedDate));
+            const safeId = escapeHTML(String(note.id || ''));
+
             card.innerHTML = `
                 <div class="note-card-header">
                     <div>
-                        <span class="note-card-slide-badge">Slide ${note.slide_index + 1}</span>
+                        <span class="note-card-slide-badge">Slide ${safeSlideNum}</span>
                         <div class="note-card-meta">
-                            <span class="note-card-author">${note.author}</span>
+                            <span class="note-card-author">${safeAuthor}</span>
                             <span>•</span>
-                            <span>${formattedDate}</span>
+                            <span>${safeDate}</span>
                         </div>
                     </div>
-                    <button class="note-delete-btn" data-id="${note.id}" title="Hapus Catatan">
+                    <button class="note-delete-btn" data-id="${safeId}" title="Hapus Catatan">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <polyline points="3 6 5 6 21 6"></polyline>
                             <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>

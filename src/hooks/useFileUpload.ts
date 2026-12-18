@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Attachment } from '../../types';
+import { validateUploadFile } from '../utils/fileValidation';
 
 interface UseFileUploadReturn {
     isUploading: boolean;
@@ -23,6 +24,11 @@ export const useFileUpload = (bucketName: string = 'attachment'): UseFileUploadR
         setError(null);
 
         try {
+            const validationError = validateUploadFile(file);
+            if (validationError) {
+                throw new Error(validationError);
+            }
+
             const ext = file.name.split('.').pop();
             // Clean filename to avoid issues with special characters, preserve original name
             const baseName = file.name.replace(/\.[^/.]+$/, ''); // Remove extension

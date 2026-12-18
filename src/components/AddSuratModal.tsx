@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, FileText, Upload, Link2, Save, Check, Search, Users, Plus, Sparkles, Loader } from 'lucide-react';
 import { Attachment, Meeting, User } from '../../types';
 import { supabase } from '../lib/supabaseClient';
+import { validateUploadFile } from '../utils/fileValidation';
 import { disposisiService } from '../services/DisposisiService';
 import { useMeetings } from '../contexts/MeetingsContext';
 import { useUsers } from '../contexts/UsersContext';
@@ -168,6 +169,13 @@ const AddSuratModal: React.FC<AddSuratModalProps> = ({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      alert(validationError);
+      e.target.value = '';
+      return;
+    }
 
     setIsUploading(true);
     let uploadedFilePath: string | null = null;

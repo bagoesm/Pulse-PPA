@@ -61,8 +61,6 @@ export class ModuleVisibilityService {
               visibility[modName] = modName === 'Monitoring Capaian';
             } else if (modName === 'Pelayanan Zoom' || modName === 'Scrum Board') {
               visibility[modName] = div.name === 'Biro Data dan Informasi';
-            } else if (modName === 'Laporan Absensi') {
-              visibility[modName] = false;
             } else {
               visibility[modName] = true; // Other modules visible by default
             }
@@ -124,8 +122,6 @@ export class ModuleVisibilityService {
       'Inventori Data',
       'Inventori BMN',
       'Penilaian Arsip',
-      'Laporan WFA',
-      'Absensi Saya',
       'Diskusi & Chat',
       'Pengumuman',
       'Saran Masukan',
@@ -181,9 +177,6 @@ export class ModuleVisibilityService {
         'Inventori BMN',
         'Pelayanan Zoom',
         'Penilaian Arsip',
-        'Laporan WFA',
-        'Laporan Absensi',
-        'Absensi Saya',
         'Pengumuman',
         'Saran Masukan',
         'Analitik'
@@ -202,9 +195,6 @@ export class ModuleVisibilityService {
         }
         if (modName === 'Pelayanan Zoom' || modName === 'Scrum Board') {
           return divisiName === 'Biro Data dan Informasi';
-        }
-        if (modName === 'Laporan Absensi') {
-          return false; // Hidden by default for regular staff unless Admin / Designated Editor
         }
         return true; // All other modules are visible by default
       });

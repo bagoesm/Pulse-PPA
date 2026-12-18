@@ -21,9 +21,6 @@ const ModuleVisibilityManagement: React.FC = () => {
     'Inventori BMN',
     'Pelayanan Zoom',
     'Penilaian Arsip',
-    'Laporan WFA',
-    'Laporan Absensi',
-    'Absensi Saya',
     'Pengumuman',
     'Saran Masukan',
     'Analitik'

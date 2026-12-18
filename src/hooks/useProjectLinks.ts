@@ -2,6 +2,7 @@
 // Hook for managing standalone project links and documents
 import { useState, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { validateUploadFile } from '../utils/fileValidation';
 import { ProjectLink } from '../../types';
 
 interface UseProjectLinksResult {
@@ -147,6 +148,12 @@ export const useProjectLinks = (
         createdBy: string
     ): Promise<boolean> => {
         try {
+            const validationError = validateUploadFile(file);
+            if (validationError) {
+                showNotification('File Tidak Valid', validationError, 'error');
+                return false;
+            }
+
             // Generate unique file path
             const timestamp = Date.now();
             const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');

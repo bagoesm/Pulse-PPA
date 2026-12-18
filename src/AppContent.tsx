@@ -71,9 +71,6 @@ const AnalitikPage = lazy(() => import('./components/AnalitikPage'));
 const InventoriBMNPage = lazy(() => import('./components/InventoriBMNPage'));
 const BudgetRealizationPage = lazy(() => import('./components/BudgetRealization/BudgetRealizationPage'));
 const PenilaianArsipPage = lazy(() => import('./components/PenilaianArsipPage'));
-const WfaLaporanPage = lazy(() => import('./components/WfaLaporanPage').then(module => ({ default: module.WfaLaporanPage })));
-const AttendancePage = lazy(() => import('./components/AttendancePage').then(module => ({ default: module.AttendancePage })));
-const UserAttendancePage = lazy(() => import('./components/UserAttendancePage').then(module => ({ default: module.UserAttendancePage })));
 const PublicDeviceForm = lazy(() => import('./components/PublicDeviceForm'));
 const YantiPortalPage = lazy(() => import('./components/YantiPortalPage'));
 const ChatPage = lazy(() => import('./components/ChatPage'));
@@ -106,7 +103,7 @@ const AppContent: React.FC = () => {
       // Check if pathname contains a share token slug (e.g. /lpkra)
       const path = window.location.pathname.substring(1);
       // List of reserved paths that should not be interpreted as share token
-      const reservedPaths = ['login', 'dashboard', 'settings', 'tasks', 'admin', 'surat', 'bmn', 'zoom', 'meeting', 'calendar', 'epic', 'feedback', 'document', 'auth', 'callback', 'reset-password', 'hadir'];
+      const reservedPaths = ['login', 'dashboard', 'settings', 'tasks', 'admin', 'surat', 'bmn', 'zoom', 'meeting', 'calendar', 'epic', 'feedback', 'document', 'auth', 'callback', 'reset-password'];
       if (path && !path.includes('/') && !reservedPaths.includes(path.toLowerCase()) && !path.includes('.')) {
         setShareToken(path);
       }
@@ -304,9 +301,6 @@ const AppContent: React.FC = () => {
       'Inventori BMN': 'Inventori BMN',
       'Pelayanan Zoom': 'Pelayanan Zoom',
       'Penilaian Arsip': 'Penilaian Arsip',
-      'Laporan WFA': 'Laporan WFA',
-      'Laporan Absensi': 'Laporan Absensi',
-      'Absensi Saya': 'Absensi Saya',
       'Pengumuman': 'Pengumuman',
       'Saran Masukan': 'Saran Masukan',
       'Analitik': 'Analitik',
@@ -867,22 +861,6 @@ const AppContent: React.FC = () => {
     );
   }
 
-  const isPublicAttendance = window.location.pathname === '/hadir';
-  if (isPublicAttendance) {
-    return (
-      <Suspense fallback={
-        <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
-          <div className="flex flex-col items-center gap-3">
-            <Loader2 className="animate-spin text-gov-600" size={40} />
-            <span className="text-sm text-slate-500">Memuat halaman absensi...</span>
-          </div>
-        </div>
-      }>
-        <AttendancePage isPublic={true} />
-      </Suspense>
-    );
-  }
-
   // Render Public Project View if share token is present in URL
   if (shareToken) {
     return <PublicProjectView shareToken={shareToken} />;
@@ -982,7 +960,7 @@ const AppContent: React.FC = () => {
         )}
 
         {/* Top Header / Filter Bar - HIDDEN for special pages */}
-        {activeTab !== 'Scrum Board' && activeTab !== 'Dashboard' && activeTab !== 'Dashboard Statistik' && activeTab !== 'Analitik' && activeTab !== 'Project' && activeTab !== 'Master Data' && activeTab !== 'Saran Masukan' && activeTab !== 'Pengumuman' && activeTab !== 'Inventori Data' && activeTab !== 'Inventori BMN' && activeTab !== 'Jadwal Kegiatan' && activeTab !== 'Daftar Surat' && activeTab !== 'Activity Log' && activeTab !== 'Daftar Disposisi' && activeTab !== 'Manajemen Visibility' && activeTab !== 'Riwayat Perubahan' && activeTab !== 'Pelayanan Zoom' && activeTab !== 'Manajemen Modul' && activeTab !== 'Penilaian Arsip' && activeTab !== 'Laporan WFA' && activeTab !== 'Diskusi & Chat' && activeTab !== 'Laporan Absensi' && activeTab !== 'Absensi Saya' && activeTab !== 'Monitoring Capaian' && !['Dashboard Realisasi', 'Monitoring Anggaran', 'Daftar Transaksi', 'Laporan Anggaran', 'Master Anggaran'].includes(activeTab) && (
+        {activeTab !== 'Scrum Board' && activeTab !== 'Dashboard' && activeTab !== 'Dashboard Statistik' && activeTab !== 'Analitik' && activeTab !== 'Project' && activeTab !== 'Master Data' && activeTab !== 'Saran Masukan' && activeTab !== 'Pengumuman' && activeTab !== 'Inventori Data' && activeTab !== 'Inventori BMN' && activeTab !== 'Jadwal Kegiatan' && activeTab !== 'Daftar Surat' && activeTab !== 'Activity Log' && activeTab !== 'Daftar Disposisi' && activeTab !== 'Manajemen Visibility' && activeTab !== 'Riwayat Perubahan' && activeTab !== 'Pelayanan Zoom' && activeTab !== 'Manajemen Modul' && activeTab !== 'Penilaian Arsip' && activeTab !== 'Diskusi & Chat' && activeTab !== 'Monitoring Capaian' && !['Dashboard Realisasi', 'Monitoring Anggaran', 'Daftar Transaksi', 'Laporan Anggaran', 'Master Anggaran'].includes(activeTab) && (
           <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 sm:py-4 z-20 relative">
             <div className="flex flex-col gap-3 sm:gap-4 mb-3 sm:mb-4">
               {/* Title Section */}
@@ -1400,18 +1378,6 @@ const AppContent: React.FC = () => {
         ) : activeTab === 'Penilaian Arsip' ? (
           <Suspense fallback={<PageLoader />}>
             <PenilaianArsipPage />
-          </Suspense>
-        ) : activeTab === 'Laporan WFA' ? (
-          <Suspense fallback={<PageLoader />}>
-            <WfaLaporanPage currentUser={currentUser} showNotification={showNotification} />
-          </Suspense>
-        ) : activeTab === 'Laporan Absensi' ? (
-          <Suspense fallback={<PageLoader />}>
-            <AttendancePage isPublic={false} currentUser={currentUser} showNotification={showNotification} />
-          </Suspense>
-        ) : activeTab === 'Absensi Saya' ? (
-          <Suspense fallback={<PageLoader />}>
-            <UserAttendancePage currentUser={currentUser} showNotification={showNotification} />
           </Suspense>
         ) : activeTab === 'Manajemen Modul' ? (
           <Suspense fallback={<PageLoader />}>

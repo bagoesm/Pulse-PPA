@@ -699,6 +699,10 @@ async function verifyZoomEditor(
     supabaseAdmin.from("zoom_editors").select("id").eq("user_id", user.id).maybeSingle(),
   ]);
 
+  if (!profile || profile.role === "Nonaktif") {
+    return jsonResponse({ error: "Forbidden: Akun Anda telah dinonaktifkan." }, 403);
+  }
+
   const isAdminOrDatin =
     profile &&
     (profile.role === "Super Admin" ||

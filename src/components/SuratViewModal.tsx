@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Edit2, Trash2, FileText, Calendar, Building2, Link2, ExternalLink, Save, Upload, Users, Eye, Unlink, Search, Plus } from 'lucide-react';
 import { Surat, Meeting, Disposisi, User } from '../../types';
 import { supabase } from '../lib/supabaseClient';
+import { validateUploadFile } from '../utils/fileValidation';
 import { LinkingService } from '../services/LinkingService';
 import { getAttachmentUrl } from '../utils/storageUtils';
 import { useLinkedKegiatanDisposisi } from '../hooks/useLinkedKegiatanDisposisi';
@@ -484,6 +485,10 @@ const SuratViewModal: React.FC<SuratViewModalProps> = ({
 
       // Handle new file upload
       if (newFile) {
+        const validationError = validateUploadFile(newFile);
+        if (validationError) {
+          throw new Error(validationError);
+        }
         setIsUploading(true);
         const fileExt = newFile.name.split('.').pop();
         const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;

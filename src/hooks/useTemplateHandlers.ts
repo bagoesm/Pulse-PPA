@@ -2,6 +2,7 @@
 // Document template CRUD operations
 import { useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { validateUploadFile } from '../utils/fileValidation';
 import { DocumentTemplate, User } from '../../types';
 
 interface UseTemplateHandlersProps {
@@ -25,7 +26,14 @@ export const useTemplateHandlers = ({
         if (!currentUser) return;
 
         try {
-            const fileName = `${Date.now()}_${file.name}`;
+            const validationError = validateUploadFile(file, { templatesOnly: true });
+            if (validationError) {
+                console.error(validationError);
+                return;
+            }
+
+            const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+            const fileName = `${Date.now()}_${safeName}`;
             const { error: uploadError } = await supabase.storage
                 .from('document-templates')
                 .upload(fileName, file);
